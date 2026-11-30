@@ -144,6 +144,9 @@ gateway:
       - 80
     # Listener hostname in shared mode (required, so real domains are never served over plain HTTP)
     hostname: "*.svc.cluster.local"
+    clusterDomain: "cluster.local"
+    # Rejects routes that claim a .svc hostname of another namespace (needs Kubernetes >= 1.30)
+    routeOwnership: true
     dedicated:
       name: "gateway-in-cluster"
       # Optional listener hostname; leave empty to also accept short names (svc, svc.ns)
