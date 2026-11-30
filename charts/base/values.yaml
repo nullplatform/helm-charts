@@ -134,6 +134,16 @@ gateway:
       minReplicas: 2
       maxReplicas: 10
     loadBalancerType: "external"  # Load balancer type (options: "internal", "external")
+  # Who may attach routes to the public/private gateways (needs Kubernetes >= 1.30).
+  # Others get a warning (Warn, which does not block), a rejection (Deny) or nothing (Disabled).
+  routeAttachment:
+    enforcement: Warn
+    allowedUsers:
+      - system:serviceaccount:nullplatform-tools:nullplatform-agent
+    # namespaces.gateway is always allowed
+    allowedNamespaces: []
+    # Other Gateway names in namespaces.gateway to protect
+    extraGateways: []
 # Logging configurations
 logging:
   enabled: true

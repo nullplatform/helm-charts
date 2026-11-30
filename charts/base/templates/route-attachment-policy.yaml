@@ -1,0 +1,54 @@
+{{- $ra := .Values.gateway.routeAttachment | default dict }}
+{{- $enforcement := $ra.enforcement | default "Warn" }}
+{{- if not (has $enforcement (list "Warn" "Deny" "Disabled")) }}
+{{- fail "gateway.routeAttachment.enforcement must be Warn, Deny or Disabled" }}
+{{- end }}
+{{- $hasVAP := .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" }}
+{{- if and (eq $enforcement "Deny") (not $hasVAP) }}
+{{- fail "gateway.routeAttachment.enforcement Deny needs ValidatingAdmissionPolicy (Kubernetes >= 1.30)" }}
+{{- end }}
+{{- $gateways := $ra.extraGateways | default list }}
+{{- if .Values.gateway.public.enabled }}{{ $gateways = append $gateways .Values.gateway.public.name }}{{ end }}
+{{- if .Values.gateway.internal.enabled }}{{ $gateways = append $gateways .Values.gateway.internal.name }}{{ end }}
+{{- $namespaces := append ($ra.allowedNamespaces | default list) .Values.namespaces.gateway }}
+{{- if and .Values.gateways.enabled $hasVAP (ne $enforcement "Disabled") $gateways }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: gateway-route-attachment
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes", "tlsroutes", "tcproutes"]
+  variables:
+    - name: attaches
+      expression: >-
+        has(object.spec.parentRefs) && object.spec.parentRefs.exists(p,
+        (!has(p.group) || p.group == 'gateway.networking.k8s.io') && (!has(p.kind) || p.kind == 'Gateway') &&
+        p.name in {{ $gateways | uniq | toJson }} &&
+        (has(p.namespace) ? p.namespace : object.metadata.namespace) == '{{ .Values.namespaces.gateway }}')
+    - name: allowed
+      expression: >-
+        request.userInfo.username in {{ $ra.allowedUsers | default list | toJson }} ||
+        object.metadata.namespace in {{ $namespaces | uniq | toJson }}
+  validations:
+    - expression: >-
+        !variables.attaches || variables.allowed || (oldObject != null && object.spec == oldObject.spec)
+      messageExpression: >-
+        'only the nullplatform agent may attach routes to the gateways in namespace {{ .Values.namespaces.gateway }}; '
+        + request.userInfo.username + ' is not in gateway.routeAttachment.allowedUsers and namespace '
+        + object.metadata.namespace + ' is not in gateway.routeAttachment.allowedNamespaces'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: gateway-route-attachment
+spec:
+  policyName: gateway-route-attachment
+  validationActions: {{ eq $enforcement "Deny" | ternary (list "Deny") (list "Warn" "Audit") | toJson }}
+{{- end }}
