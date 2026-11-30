@@ -134,6 +134,13 @@ gateway:
       minReplicas: 2
       maxReplicas: 10
     loadBalancerType: "external"  # Load balancer type (options: "internal", "external")
+  # Routes on the platform gateways from other users/namespaces: Warn (default, does not block), Deny or Disabled; needs Kubernetes >= 1.30
+  routeAttachment:
+    enforcement: Warn
+    allowedUsers:
+      - system:serviceaccount:nullplatform-tools:nullplatform-agent
+    allowedNamespaces: []
+    extraGateways: []
 # Logging configurations
 logging:
   enabled: true
