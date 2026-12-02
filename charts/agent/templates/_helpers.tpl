@@ -228,9 +228,10 @@ The agent reads these (os.Getenv) to pick the backend and shape worker pods.
 - name: NP_WORKER_RULES
   value: {{ .rules | toJson | quote }}
 {{- end }}
-{{- if .patches }}
+{{- $patches := concat (include "agent.workerServiceAccountPatches" $ | fromJsonArray) (.patches | default list) }}
+{{- if $patches }}
 - name: NP_WORKER_PATCHES
-  value: {{ .patches | toJson | quote }}
+  value: {{ $patches | toJson | quote }}
 {{- end }}
 {{- if .idleTTL }}
 - name: NP_WORKER_IDLE_TTL
@@ -318,4 +319,287 @@ The agent reads these (os.Getenv) to pick the backend and shape worker pods.
 topologySpreadConstraints:
 {{ toYaml $constraints }}
 {{- end -}}
+{{- end -}}
+
+{{- define "agent.workersEnabled" -}}
+{{- $w := .Values.worker -}}
+{{- if and (eq ($w.backend | default "kubernetes") "kubernetes") (or $w.allowedRegistries $w.pins) -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agent.executesScopes" -}}
+{{- $role := .Values.serviceAccount.role | default dict -}}
+{{- if not (kindIs "invalid" $role.executesScopes) -}}
+{{- if $role.executesScopes -}}true{{- end -}}
+{{- else if .Values.configuration.create -}}
+{{- if .Values.configuration.values.AGENT_REPO -}}true{{- end -}}
+{{- else -}}true{{- end -}}
+{{- end -}}
+
+{{- define "agent.runtimeK8s" -}}
+{{- $args := .Values.args | default list -}}
+{{- range $i, $arg := $args -}}
+{{- if eq (toString $arg) "--runtime=k8s" -}}true{{- end -}}
+{{- if and (eq (toString $arg) "--runtime") (lt (add1 $i) (len $args)) -}}
+{{- if eq (toString (index $args (add1 $i))) "k8s" -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.validateScope" -}}
+{{- if not (has .scope (list "namespace" "cluster")) -}}
+{{- fail (printf "%s: %q is not valid; use namespace or cluster" .field .scope) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.rbacScope" -}}
+{{- $sa := .Values.serviceAccount -}}
+{{- $scope := $sa.scope -}}
+{{- if not $scope -}}
+{{- if not (kindIs "invalid" $sa.clusterWide) -}}
+{{- $scope = ternary "cluster" "namespace" $sa.clusterWide -}}
+{{- else if and (include "agent.workersEnabled" .) (not (include "agent.executesScopes" .)) -}}
+{{- $scope = "namespace" -}}
+{{- else -}}
+{{- $scope = "cluster" -}}
+{{- end -}}
+{{- end -}}
+{{- include "agent.validateScope" (dict "field" "serviceAccount.scope" "scope" $scope) -}}
+{{- $scope -}}
+{{- end -}}
+
+{{- define "agent.workerNamespace" -}}
+{{- .Values.worker.namespace | default .Values.namespace -}}
+{{- end -}}
+
+{{- define "agent.workerNamespaces" -}}
+{{- $namespaces := list (include "agent.workerNamespace" .) -}}
+{{- range concat (.Values.worker.pins | default list) (.Values.worker.rules | default list) -}}
+{{- if .namespace -}}
+{{- $namespaces = append $namespaces .namespace -}}
+{{- end -}}
+{{- end -}}
+{{- range $namespaces -}}
+{{- if has . (list "kube-system" "kube-public" "kube-node-lease") -}}
+{{- fail (printf "worker namespace %q is a Kubernetes system namespace; run workers in their own namespace" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (uniq $namespaces) -}}
+{{- end -}}
+
+{{- define "agent.validateWorkerServiceAccounts" -}}
+{{- $workerNamespace := include "agent.workerNamespace" . -}}
+{{- $agentServiceAccount := include "agent.serviceAccountName" . -}}
+{{- $placements := concat (.Values.worker.pins | default list) (.Values.worker.rules | default list) -}}
+{{- $names := list -}}
+{{- $packages := list -}}
+{{- range .Values.worker.serviceAccounts | default list -}}
+{{- $sa := . -}}
+{{- if not .name -}}
+{{- fail "worker.serviceAccounts: every entry needs a name" -}}
+{{- end -}}
+{{- if eq .name "default" -}}
+{{- fail "worker.serviceAccounts: \"default\" is the namespace default ServiceAccount; give the workers their own name" -}}
+{{- end -}}
+{{- if eq .name $agentServiceAccount -}}
+{{- fail (printf "worker.serviceAccounts: %q is the agent's own ServiceAccount; give the workers another name" .name) -}}
+{{- end -}}
+{{- if has .name $names -}}
+{{- fail (printf "worker.serviceAccounts: %q is declared twice" .name) -}}
+{{- end -}}
+{{- $names = append $names .name -}}
+{{- if not .packages -}}
+{{- fail (printf "worker.serviceAccounts[%s]: packages is empty, no worker would run with it" .name) -}}
+{{- end -}}
+{{- range .packages -}}
+{{- $package := . -}}
+{{- if has $package $packages -}}
+{{- fail (printf "worker.serviceAccounts: package %q is assigned to more than one ServiceAccount" $package) -}}
+{{- end -}}
+{{- $packages = append $packages $package -}}
+{{- range $placements -}}
+{{- $placed := .package | default (dig "match" "package" "" .) -}}
+{{- if and (eq $placed $package) .namespace (ne .namespace $workerNamespace) -}}
+{{- fail (printf "worker.serviceAccounts[%s]: package %q runs in namespace %q, but its ServiceAccount is created in %q" $sa.name $package .namespace $workerNamespace) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- include "agent.validateScope" (dict "field" (printf "worker.serviceAccounts[%s].scope" .name) "scope" (.scope | default "cluster")) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "agent.workerServiceAccountPatches" -}}
+{{- $patches := list -}}
+{{- range .Values.worker.serviceAccounts | default list -}}
+{{- $merge := dict "spec" (dict "serviceAccountName" .name) -}}
+{{- with .podLabels -}}
+{{- $_ := set $merge "metadata" (dict "labels" .) -}}
+{{- end -}}
+{{- range .packages -}}
+{{- $patches = append $patches (dict "target" (dict "package" .) "merge" $merge) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $patches -}}
+{{- end -}}
+
+{{- define "agent.scopesRules" -}}
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list", "watch", "delete"]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods/exec"]
+  verbs: ["get", "create"]
+- apiGroups: [""]
+  resources: ["services", "secrets", "serviceaccounts"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "list", "watch", "delete"]
+- apiGroups: [""]
+  resources: ["endpoints", "events", "persistentvolumeclaims"]
+  verbs: ["get", "list"]
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["apps"]
+  resources: ["deployments/scale"]
+  verbs: ["get", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["replicasets"]
+  verbs: ["get", "list"]
+- apiGroups: ["autoscaling"]
+  resources: ["horizontalpodautoscalers"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["policy"]
+  resources: ["poddisruptionbudgets"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["batch"]
+  resources: ["cronjobs", "jobs"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["batch"]
+  resources: ["cronjobs/finalizers"]
+  verbs: ["update"]
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["get", "create", "update", "patch"]
+- apiGroups: ["gateway.networking.k8s.io"]
+  resources: ["httproutes"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["gateway.networking.k8s.io"]
+  resources: ["gateways"]
+  verbs: ["get"]
+- apiGroups: ["externaldns.k8s.io"]
+  resources: ["dnsendpoints"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["route.openshift.io"]
+  resources: ["routes"]
+  verbs: ["get", "list", "watch", "create", "patch", "delete"]
+- apiGroups: ["route.openshift.io"]
+  resources: ["routes/custom-host"]
+  verbs: ["create"]
+{{- end -}}
+
+{{- define "agent.scopesClusterRules" -}}
+- apiGroups: [""]
+  resources: ["namespaces"]
+  verbs: ["get", "create"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingressclasses"]
+  verbs: ["list"]
+{{- end -}}
+
+{{- define "agent.clusterRoleBinding" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "agent.labels" .root | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .serviceAccount }}
+    namespace: {{ .namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .clusterRole }}
+{{- end -}}
+
+{{- define "agent.rbacObjects" -}}
+{{- $root := .root -}}
+{{- $scopesPreset := and (empty .rules) .defaultToScopes -}}
+{{- $rules := .rules -}}
+{{- if $scopesPreset -}}
+{{- $rules = include "agent.scopesRules" $root | fromYamlArray -}}
+{{- end -}}
+{{- if $rules -}}
+{{- if eq .scope "cluster" -}}
+{{- if $scopesPreset -}}
+{{- $rules = concat $rules (include "agent.scopesClusterRules" $root | fromYamlArray) -}}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .clusterRoleName }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  {{- toYaml $rules | nindent 2 }}
+---
+{{ include "agent.clusterRoleBinding" (dict "root" $root "name" .clusterBindingName "clusterRole" .clusterRoleName "serviceAccount" .serviceAccount "namespace" .namespace) }}
+{{- else -}}
+{{- $namespaces := uniq (prepend (.additionalNamespaces | default list) .namespace) -}}
+{{- range $namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.roleName }}
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  {{- toYaml $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.bindingName }}
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.serviceAccount }}
+    namespace: {{ $.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.roleName }}
+{{- end }}
+{{- if $scopesPreset }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .clusterRoleName }}-namespaces
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames:
+      {{- toYaml $namespaces | nindent 6 }}
+    verbs: ["get"]
+---
+{{ include "agent.clusterRoleBinding" (dict "root" $root "name" (printf "%s-namespaces" .clusterBindingName) "clusterRole" (printf "%s-namespaces" .clusterRoleName) "serviceAccount" .serviceAccount "namespace" .namespace) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end -}}

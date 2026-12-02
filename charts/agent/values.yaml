@@ -62,17 +62,23 @@ serviceAccount:
   automount: true
   annotations: {}
   name: nullplatform-agent
-  # Set to true for cluster-wide access (ClusterRole), false for namespace-scoped access (Role)
-  clusterWide: true
+  # -- Where the agent's `role.rules` apply: `namespace` (a Role in `namespace`
+  # and in each of `additionalNamespaces`) or `cluster` (a ClusterRole). Empty
+  # picks `namespace` when the agent only orchestrates workers (workers enabled
+  # and `role.executesScopes` false), `cluster` otherwise. The deprecated
+  # `clusterWide: true|false` is still honored when `scope` is empty.
+  scope: ""
+  # -- Extra namespaces the agent's rules also apply to when `scope` is `namespace`.
+  additionalNamespaces: []
   role:
-    rules:
-      - apiGroups:
-          - '*'
-          - ""
-        resources:
-          - '*'
-        verbs:
-          - '*'
+    # -- Rules of the agent's own Role/ClusterRole. Empty uses the rules the
+    # nullplatform/scopes scripts need when `executesScopes` is true, and none
+    # otherwise. Managing workers is granted separately, in each worker namespace.
+    rules: []
+    # -- Whether the agent runs scopes itself (the command-executor flow fed by
+    # AGENT_REPO). Null detects it: true when `configuration.values.AGENT_REPO`
+    # is set, or when `configuration.create` is false and the chart cannot tell.
+    executesScopes: null
 
 # -- Pod annotations. The defaults keep node autoscalers from evicting the agent
 # to consolidate or scale down its node: an eviction kills the actions running
@@ -385,7 +391,22 @@ worker:
     #   image: ghcr.io/org/heavy:1.2.0
     #   resources: { limits: { memory: "1Gi" } }
 
-  # RBAC letting the agent manage worker Deployments/Services/Pods/Secrets in
-  # `namespace`. Enable when you scope the agent's own RBAC down from cluster-wide.
+  # ── serviceAccounts — a ServiceAccount, RBAC and cloud identity per worker ──
+  # Workers are enabled when the backend is kubernetes and allowedRegistries or
+  # pins is set; the agent then gets a Role to manage them in every worker
+  # namespace. Each entry below creates a ServiceAccount in `namespace` and runs
+  # the workers of `packages` with it (a patch placed before `patches`, so a
+  # patch can still override it). `scope: cluster` (default) binds `rules` with
+  # a ClusterRole; `scope: namespace` binds them in the worker namespace and in
+  # `additionalNamespaces`. Empty `rules` uses the nullplatform/scopes rules.
+  serviceAccounts: []
+    # - name: np-worker-containers
+    #   packages: [containers, scheduled-task]
+    #   annotations: { eks.amazonaws.com/role-arn: "arn:aws:iam::123:role/np-worker-containers" }
+    #   podLabels: {}
+    #   scope: namespace
+    #   additionalNamespaces: [nullplatform]
+    #   rules: []
+  # -- Grant the agent the Role it needs to manage workers in every worker namespace.
   rbac:
-    create: false
+    create: true
