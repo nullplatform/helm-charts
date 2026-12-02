@@ -16,3 +16,7 @@ node_modules/
 # Release artifacts
 .changed-charts
 .chart-tags
+
+# Local
+.env
+.claude/
