@@ -83,6 +83,11 @@ serviceAccount:
 # for Cluster Autoscaler (EKS managed node groups, AKS, GKE). With Karpenter the
 # agent's node is then never consolidated or expired; give the NodePool a
 # `terminationGracePeriod` if its nodes must still rotate.
+# -- NetworkPolicy that denies all inbound traffic to the agent pod. The agent
+# opens every connection itself; kubelet probes from its node are not affected.
+networkPolicy:
+  create: true
+
 podAnnotations:
   name: nullplatform-agent
   karpenter.sh/do-not-disrupt: "true"
@@ -278,18 +283,18 @@ worker:
   backend: kubernetes
   # security between the agent and its workers (rendered as NP_WORKER_SECURITY):
   #   plaintext – no TLS, no auth (default). Fine when the network path is
-  #               already isolated (a private cluster, a mesh, or the opt-in
+  #               already isolated (a private cluster, a mesh, or the
   #               NetworkPolicy below).
   #   mtls      – agent mints a per-process CA, hands each worker a cert, and dials
   #               with a client cert (only the agent can call the worker, encrypted).
   #               No external CA / cert-manager / service mesh. Opt in for it.
   # "insecure" is the previous name for plaintext; still accepted, but deprecated.
   security: plaintext
-  # Opt-in NetworkPolicy so ONLY the agent may reach worker pods (needs a CNI that
-  # enforces it — Calico/Cilium/EKS/GKE/AKS). Off by default; turn it on for
-  # network-level isolation (esp. with security: plaintext). k8s backend only.
+  # NetworkPolicy so ONLY the agent may reach worker pods (needs a CNI that
+  # enforces it — Calico/Cilium/EKS/GKE/AKS). On by default; a cluster that does
+  # not enforce NetworkPolicy ignores it. k8s backend only.
   networkPolicy:
-    create: false
+    create: true
   # namespace workers are created in (empty = the agent's namespace)
   namespace: ""
   # gRPC port every worker listens on (NP_GRPC_LISTEN)
