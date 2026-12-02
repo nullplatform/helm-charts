@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.1.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-5.0.0...nullplatform-agent-5.1.0) (2026-12-02)
+
+
+### Features
+
+* **agent:** deny inbound traffic to the agent and its workers by default ([abd6d21](https://github.com/nullplatform/helm-charts/commit/abd6d21398f8ff517a0065b548612d0c8873e7f5))
+
 ## [5.0.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-4.0.0...nullplatform-agent-5.0.0) (2026-12-02)
 
 

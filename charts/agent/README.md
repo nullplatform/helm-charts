@@ -1,6 +1,6 @@
 # nullplatform-agent
 
-![Version: 5.0.0](https://img.shields.io/badge/Version-5.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
+![Version: 5.1.0](https://img.shields.io/badge/Version-5.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
 
 Agent used to interact with services, scopes and telemetry inside a cluster
 
@@ -72,8 +72,11 @@ following the newest release, which is what the chart did by default up to 3.x.
 | livenessProbe.httpGet.port | int | `8080` |  |
 | nameOverride | string | `""` |  |
 | namespace | string | `"nullplatform-tools"` |  |
+| networkPolicy | object | `{"create":true}` | NetworkPolicy that denies all inbound traffic to the agent pod. The agent opens every connection itself; kubelet probes from its node are not affected. |
 | nodeSelector | object | `{}` |  |
-| podAnnotations | object | `{"cluster-autoscaler.kubernetes.io/safe-to-evict":"false","karpenter.sh/do-not-disrupt":"true","name":"nullplatform-agent"}` | Pod annotations. The defaults keep node autoscalers from evicting the agent to consolidate or scale down its node: an eviction kills the actions running on it (a deploy fails mid-way and leaves its resources behind). Each autoscaler reads its own key and ignores the other, and a cluster without them ignores both: `karpenter.sh/do-not-disrupt` for Karpenter (EKS Auto Mode, AKS node auto-provisioning) and `cluster-autoscaler.kubernetes.io/safe-to-evict` for Cluster Autoscaler (EKS managed node groups, AKS, GKE). With Karpenter the agent's node is then never consolidated or expired; give the NodePool a `terminationGracePeriod` if its nodes must still rotate. |
+| podAnnotations."cluster-autoscaler.kubernetes.io/safe-to-evict" | string | `"false"` |  |
+| podAnnotations."karpenter.sh/do-not-disrupt" | string | `"true"` |  |
+| podAnnotations.name | string | `"nullplatform-agent"` |  |
 | podDisruptionBudget | object | `{"enabled":false}` | Optional PodDisruptionBudget for the agent. Off by default: with a single replica a budget that allows no eviction blocks node drains and cluster upgrades, so the chart refuses `maxUnavailable: 0` and a `minAvailable` that is not below the replica count. Set either minAvailable or maxUnavailable; with neither, the budget uses maxUnavailable: 1. |
 | podLabels.name | string | `"nullplatform-agent"` |  |
 | podSecurityContext | object | `{}` |  |
@@ -124,7 +127,7 @@ following the newest release, which is what the chart did by default up to 3.x.
 | worker.grpcPort | int | `50051` |  |
 | worker.idleTTL | string | `""` |  |
 | worker.namespace | string | `""` |  |
-| worker.networkPolicy.create | bool | `false` |  |
+| worker.networkPolicy.create | bool | `true` |  |
 | worker.patches | list | `[]` |  |
 | worker.pins | list | `[]` |  |
 | worker.rbac | object | `{"create":true}` | Grant the agent the Role it needs to manage workers in every worker namespace. |
