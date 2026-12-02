@@ -1,6 +1,6 @@
 # nullplatform-agent
 
-![Version: 4.0.0](https://img.shields.io/badge/Version-4.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
+![Version: 5.0.0](https://img.shields.io/badge/Version-5.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
 
 Agent used to interact with services, scopes and telemetry inside a cluster
 
@@ -84,15 +84,14 @@ following the newest release, which is what the chart did by default up to 3.x.
 | replicaCount | int | `1` |  |
 | resources | object | `{"limits":{"memory":"1Gi"},"requests":{"cpu":"100m","memory":"256Mi"}}` | Agent container resources. From load tests on t3.medium nodes (64 secrets per deploy): the agent idles at 14-47Mi and, with the parameters-provider value cache, peaks under 143Mi and ~600m; without the cache it went past 2.29Gi and took its node down. The request reflects real use, and the 1Gi memory limit is the safety ceiling: an excess OOM-restarts the agent instead of starving the node. No CPU limit: the spikes are short (~600m for ~2s), and throttling the process that fills the cache delays every retrieve waiting on it. |
 | securityContext | object | `{}` |  |
+| serviceAccount.additionalNamespaces | list | `[]` | Extra namespaces the agent's rules also apply to when `scope` is `namespace`. |
 | serviceAccount.annotations | object | `{}` |  |
 | serviceAccount.automount | bool | `true` |  |
-| serviceAccount.clusterWide | bool | `true` |  |
 | serviceAccount.create | bool | `true` |  |
 | serviceAccount.name | string | `"nullplatform-agent"` |  |
-| serviceAccount.role.rules[0].apiGroups[0] | string | `"*"` |  |
-| serviceAccount.role.rules[0].apiGroups[1] | string | `""` |  |
-| serviceAccount.role.rules[0].resources[0] | string | `"*"` |  |
-| serviceAccount.role.rules[0].verbs[0] | string | `"*"` |  |
+| serviceAccount.role.executesScopes | string | `nil` | Whether the agent runs scopes itself (the command-executor flow fed by AGENT_REPO). Null detects it: true when `configuration.values.AGENT_REPO` is set, or when `configuration.create` is false and the chart cannot tell. |
+| serviceAccount.role.rules | list | `[]` | Rules of the agent's own Role/ClusterRole. Empty uses the rules the nullplatform/scopes scripts need when `executesScopes` is true, and none otherwise. Managing workers is granted separately, in each worker namespace. |
+| serviceAccount.scope | string | `""` | Where the agent's `role.rules` apply: `namespace` (a Role in `namespace` and in each of `additionalNamespaces`) or `cluster` (a ClusterRole). Empty picks `namespace` when the agent only orchestrates workers (workers enabled and `role.executesScopes` false), `cluster` otherwise. The deprecated `clusterWide: true|false` is still honored when `scope` is empty. |
 | shutdownDrainTimeoutSeconds | int | `90` | Seconds the agent waits on SIGTERM for the commands it is running to finish and report their result before it disconnects (NP_SHUTDOWN_DRAIN_TIMEOUT, agent >= 0.14.0). Commands still running after that are re-delivered by the platform to the next agent, so size it to your longest action (a start-blue-green takes ~70s). 0 disables the wait. A NP_SHUTDOWN_DRAIN_TIMEOUT in configuration.values takes precedence and skips the check against terminationGracePeriodSeconds. |
 | startupProbe | object | `{"failureThreshold":30,"httpGet":{"path":"/health","port":8080},"periodSeconds":10}` | Holds off the liveness and readiness probes until the agent first answers /health, which it does only after cloning every command repo. Without it the liveness probe kills the container after ~30s on a slow clone and the pod restarts, re-cloning from scratch each time. The default allows up to 5 minutes. |
 | statefulset.podManagementPolicy | string | `"OrderedReady"` |  |
@@ -128,9 +127,10 @@ following the newest release, which is what the chart did by default up to 3.x.
 | worker.networkPolicy.create | bool | `false` |  |
 | worker.patches | list | `[]` |  |
 | worker.pins | list | `[]` |  |
-| worker.rbac.create | bool | `false` |  |
+| worker.rbac | object | `{"create":true}` | Grant the agent the Role it needs to manage workers in every worker namespace. |
 | worker.rules | list | `[]` |  |
 | worker.security | string | `"plaintext"` |  |
+| worker.serviceAccounts | list | `[]` |  |
 | workloadType | string | `"deployment"` |  |
 
 ----------------------------------------------
