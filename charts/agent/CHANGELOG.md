@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.0.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-4.0.0...nullplatform-agent-5.0.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agent:** scope agent RBAC and give each worker its own ServiceAccount
+
+### Features
+
+* **agent:** scope agent RBAC and give each worker its own ServiceAccount ([d7ff995](https://github.com/nullplatform/helm-charts/commit/d7ff995d6013a228ee899a730b65d7a8d0c64938))
+
 ## [4.0.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-3.6.1...nullplatform-agent-4.0.0) (2026-11-18)
 
 
