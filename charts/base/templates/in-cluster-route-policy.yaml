@@ -1,0 +1,51 @@
+{{- $inCluster := .Values.gateway.inCluster | default dict }}
+{{- if and .Values.gateways.enabled $inCluster.enabled $inCluster.routeOwnership }}
+{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- fail "gateway.inCluster.routeOwnership needs ValidatingAdmissionPolicy (Kubernetes >= 1.30); set it to false to skip" }}
+{{- end }}
+{{- $domain := $inCluster.clusterDomain | default "cluster.local" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: in-cluster-route-ownership
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes"]
+  variables:
+    - name: hosts
+      expression: "has(object.spec.hostnames) ? object.spec.hostnames : []"
+    - name: oldHosts
+      expression: "oldObject != null && has(oldObject.spec.hostnames) ? oldObject.spec.hostnames : []"
+    - name: own
+      expression: >-
+        '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.' + object.metadata.namespace + '(\\.svc\\.{{ $domain | replace "." "\\\\." }})?$'
+    - name: inCluster
+      expression: >-
+        has(object.spec.parentRefs) && object.spec.parentRefs.exists(p,
+        (has(p.sectionName) && p.sectionName.startsWith('in-cluster-')) ||
+        (p.name == '{{ $inCluster.dedicated.name }}' && has(p.namespace) && p.namespace == '{{ .Values.namespaces.gateway }}'))
+  validations:
+    - expression: >-
+        variables.hosts.all(h, h in variables.oldHosts || !h.endsWith('.svc.{{ $domain }}') || h.matches(variables.own))
+      messageExpression: >-
+        'hostnames under .svc.{{ $domain }} must be <service>.' + object.metadata.namespace + '.svc.{{ $domain }}'
+      reason: Forbidden
+    - expression: >-
+        !variables.inCluster || (size(variables.hosts) > 0 && variables.hosts.all(h, h in variables.oldHosts || h.matches(variables.own)))
+      messageExpression: >-
+        'routes on in-cluster listeners need hostnames <service>.' + object.metadata.namespace + ' or <service>.' + object.metadata.namespace + '.svc.{{ $domain }}'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: in-cluster-route-ownership
+spec:
+  policyName: in-cluster-route-ownership
+  validationActions: ["Deny"]
+{{- end }}
