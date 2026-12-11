@@ -115,6 +115,7 @@ admissionPolicy:
   # carries `nullplatform.com/managed-by` with one of the `managedBy` values:
   # on the new object for create, on the existing one for delete, and on both
   # for update, so objects managed by others cannot be changed or relabeled.
+  # It applies to the resource itself, not to its subresources.
   # `serviceAccounts` limits the entry to the agent's ServiceAccount or
   # `worker.serviceAccounts` names (empty: every identity the policy matches).
   # Every field but `serviceAccounts` is required and `*` is not accepted.

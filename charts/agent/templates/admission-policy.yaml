@@ -84,8 +84,10 @@ spec:
     # objects carrying nullplatform.com/managed-by with an allowed value. Create
     # checks the new object, delete the existing one and update both, so an
     # object managed by someone else cannot be changed, deleted or relabeled.
+    # Only the main resource: on a subresource, object is the request body.
     - name: allowedWrite
       expression: >-
+        (!has(request.subResource) || request.subResource == "") &&
         {{ toJson $allowedWrites }}.exists(r,
           variables.targetNamespace in r.namespaces &&
           request.resource.group in r.groups &&
