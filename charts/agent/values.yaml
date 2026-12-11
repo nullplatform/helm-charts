@@ -94,6 +94,39 @@ serviceAccount:
 networkPolicy:
   create: true
 
+# -- ValidatingAdmissionPolicy that confines the writes of the agent and its
+# workers to namespaces labeled `nullplatform=true`, whatever their RBAC scope.
+# It matches the agent's ServiceAccount, every `worker.serviceAccounts` entry
+# and `default` in each worker namespace. They may create, update, delete and
+# exec only in labeled namespaces, create a namespace only with that label and
+# a name that is not reserved, and never modify or delete a namespace. The
+# worker namespaces and the deploy lock namespace (`K8S_NAMESPACE`) need the
+# label too, or the agent cannot create its workers or take the lock. Off by
+# default: label those namespaces first, then turn it on.
+# Always Deny, with failurePolicy Fail. Needs Kubernetes 1.30+.
+admissionPolicy:
+  create: false
+  # -- Namespaces that cannot be created, besides `default`, `kube-*`, the
+  # agent's namespace and the worker namespaces, which are always reserved.
+  reservedNamespaces: []
+  # -- Writes allowed in namespaces without the label, e.g. the gateway
+  # namespace for services that manage Istio policies there. A write passes
+  # only when the namespace, API group and resource are listed and the object
+  # carries `nullplatform.com/managed-by` with one of the `managedBy` values:
+  # on the new object for create, on the existing one for delete, and on both
+  # for update, so objects managed by others cannot be changed or relabeled.
+  # `serviceAccounts` limits the entry to the agent's ServiceAccount or
+  # `worker.serviceAccounts` names (empty: every identity the policy matches).
+  # Every field but `serviceAccounts` is required and `*` is not accepted.
+  # Admission policies only deny: another policy or webhook in the cluster that
+  # denies these writes needs its own exception.
+  allowedWrites: []
+    # - namespaces: [gateways]
+    #   apiGroups: [security.istio.io]
+    #   resources: [authorizationpolicies, requestauthentications]
+    #   managedBy: [http-route-access-control, http-route-access-control-baseline]
+    #   serviceAccounts: []
+
 podAnnotations:
   name: nullplatform-agent
   karpenter.sh/do-not-disrupt: "true"

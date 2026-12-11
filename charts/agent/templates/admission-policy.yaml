@@ -1,0 +1,128 @@
+{{- if .Values.admissionPolicy.create }}
+{{- if not (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
+{{- fail (printf "admissionPolicy.create needs Kubernetes 1.30+ (ValidatingAdmissionPolicy v1) and the cluster is %s: upgrade it or set admissionPolicy.create=false" .Capabilities.KubeVersion.Version) }}
+{{- end }}
+{{- $agentUser := printf "system:serviceaccount:%s:%s" .Values.namespace (include "agent.serviceAccountName" .) }}
+{{- $users := list $agentUser }}
+{{- $workerNamespaces := list }}
+{{- if include "agent.workersEnabled" . }}
+{{- $workerNamespaces = include "agent.workerNamespaces" . | fromJsonArray }}
+{{- $workerNamespace := include "agent.workerNamespace" . }}
+{{- range .Values.worker.serviceAccounts | default list }}
+{{- $users = append $users (printf "system:serviceaccount:%s:%s" $workerNamespace .name) }}
+{{- end }}
+{{- range $workerNamespaces }}
+{{- $users = append $users (printf "system:serviceaccount:%s:default" .) }}
+{{- end }}
+{{- end }}
+{{- $reserved := concat (list "default" .Values.namespace) $workerNamespaces (.Values.admissionPolicy.reservedNamespaces | default list) | uniq }}
+{{- $name := printf "%s-%s-namespaces" .Release.Name .Values.namespace }}
+{{- $workerSAs := dict }}
+{{- if include "agent.workersEnabled" . }}
+{{- range .Values.worker.serviceAccounts | default list }}
+{{- $_ := set $workerSAs .name (printf "system:serviceaccount:%s:%s" (include "agent.workerNamespace" $) .name) }}
+{{- end }}
+{{- end }}
+{{- $allowedWrites := list }}
+{{- range $i, $w := .Values.admissionPolicy.allowedWrites | default list }}
+{{- range $field := list "namespaces" "apiGroups" "resources" "managedBy" }}
+{{- if not (index $w $field) }}
+{{- fail (printf "admissionPolicy.allowedWrites[%d].%s cannot be empty" $i $field) }}
+{{- end }}
+{{- end }}
+{{- if or (has "*" $w.namespaces) (has "*" $w.resources) (has "*" $w.apiGroups) }}
+{{- fail (printf "admissionPolicy.allowedWrites[%d] cannot use \"*\": list the namespaces, API groups and resources" $i) }}
+{{- end }}
+{{- $entryUsers := list }}
+{{- range $w.serviceAccounts | default list }}
+{{- if eq . (include "agent.serviceAccountName" $) }}
+{{- $entryUsers = append $entryUsers $agentUser }}
+{{- else if hasKey $workerSAs . }}
+{{- $entryUsers = append $entryUsers (get $workerSAs .) }}
+{{- else }}
+{{- fail (printf "admissionPolicy.allowedWrites[%d].serviceAccounts: %q is neither the agent's ServiceAccount nor a worker.serviceAccounts entry" $i .) }}
+{{- end }}
+{{- end }}
+{{- $allowedWrites = append $allowedWrites (dict "namespaces" $w.namespaces "groups" $w.apiGroups "resources" $w.resources "managedBy" $w.managedBy "users" $entryUsers) }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
+        resources: ["*/*"]
+    # Access reviews are questions to the API server, not writes.
+    excludeResourceRules:
+      - apiGroups: ["authentication.k8s.io", "authorization.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE"]
+        resources: ["*"]
+  # Only the agent and its workers: every other identity skips the policy.
+  matchConditions:
+    - name: nullplatform-identity
+      expression: request.userInfo.username in {{ toJson (uniq $users) }}
+  # Empty request fields are absent, not "": read them through has().
+  variables:
+    - name: targetNamespace
+      expression: 'has(request.namespace) ? request.namespace : ""'
+    - name: isNamespace
+      expression: request.resource.group == "" && request.resource.resource == "namespaces"
+    - name: labeled
+      expression: >-
+        namespaceObject != null && has(namespaceObject.metadata.labels) &&
+        "nullplatform" in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels["nullplatform"] == "true"
+    # admissionPolicy.allowedWrites: writes outside labeled namespaces, only to
+    # objects carrying nullplatform.com/managed-by with an allowed value. Create
+    # checks the new object, delete the existing one and update both, so an
+    # object managed by someone else cannot be changed, deleted or relabeled.
+    - name: allowedWrite
+      expression: >-
+        {{ toJson $allowedWrites }}.exists(r,
+          variables.targetNamespace in r.namespaces &&
+          request.resource.group in r.groups &&
+          request.resource.resource in r.resources &&
+          (size(r.users) == 0 || request.userInfo.username in r.users) &&
+          (object == null ||
+           (has(object.metadata) && has(object.metadata.labels) &&
+            "nullplatform.com/managed-by" in object.metadata.labels &&
+            object.metadata.labels["nullplatform.com/managed-by"] in r.managedBy)) &&
+          (oldObject == null ||
+           (has(oldObject.metadata.labels) &&
+            "nullplatform.com/managed-by" in oldObject.metadata.labels &&
+            oldObject.metadata.labels["nullplatform.com/managed-by"] in r.managedBy)))
+  validations:
+    - expression: '!variables.isNamespace || request.operation == "CREATE"'
+      messageExpression: '"namespace " + (has(request.name) ? request.name : "") + " cannot be modified or deleted by " + request.userInfo.username'
+    - expression: >-
+        !variables.isNamespace || request.operation != "CREATE" ||
+        (has(object.metadata.labels) && "nullplatform" in object.metadata.labels &&
+         object.metadata.labels["nullplatform"] == "true")
+      messageExpression: '"namespace " + object.metadata.name + " must be created with the label nullplatform=true"'
+    - expression: >-
+        !variables.isNamespace || request.operation != "CREATE" ||
+        !(object.metadata.name in {{ toJson $reserved }} || object.metadata.name.startsWith("kube-"))
+      messageExpression: '"namespace " + object.metadata.name + " is reserved and cannot be created by " + request.userInfo.username'
+    - expression: variables.isNamespace || variables.targetNamespace != ""
+      messageExpression: '"cluster-scoped " + request.resource.resource + " cannot be written by " + request.userInfo.username'
+    - expression: variables.isNamespace || variables.targetNamespace == "" || variables.labeled || variables.allowedWrite
+      messageExpression: '"namespace " + variables.targetNamespace + " is not labeled nullplatform=true: " + request.userInfo.username + " can only write in namespaces with that label"'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "agent.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+{{- end }}
