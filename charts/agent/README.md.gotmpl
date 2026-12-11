@@ -27,6 +27,65 @@ following the newest release, which is what the chart did by default up to 3.x.
 
 {{ template "chart.requirementsSection" . }}
 
+## Admission policy
+
+`admissionPolicy.create: true` adds a ValidatingAdmissionPolicy that keeps the writes of the agent
+and its workers inside namespaces labeled `nullplatform=true`. It is off by default and needs
+Kubernetes 1.30+.
+
+It applies to the agent's ServiceAccount, every `worker.serviceAccounts` entry and the `default`
+ServiceAccount of each worker namespace. For them:
+
+- create, update, delete and exec are allowed only in namespaces labeled `nullplatform=true`;
+- a namespace can be created only with that label and a name that is not reserved (`default`,
+  `kube-*`, the agent and worker namespaces, and `admissionPolicy.reservedNamespaces`);
+- namespaces cannot be modified or deleted, and cluster-scoped objects cannot be written.
+
+The policy only covers writes: what the agent and its workers can read is set by RBAC alone.
+
+### Before turning it on
+
+Label the existing namespaces the agent and its workers write to:
+
+- the agent namespace, where the agent creates its workers, and any other worker namespace;
+- the workload namespace (`K8S_NAMESPACE`), where the k8s scope keeps its deploy lock;
+- any other existing namespace where scopes or services run.
+
+```bash
+kubectl label namespace <namespace> nullplatform=true
+```
+
+Namespaces created by the k8s scope already carry the label.
+
+### Writes outside labeled namespaces
+
+Some packages manage objects in a shared namespace that should not carry the label, such as the
+Istio policies endpoint-exposer manages in the gateway namespace. List those writes in
+`admissionPolicy.allowedWrites`. A write passes only on the listed namespaces, API groups and
+resources, and only on objects whose `nullplatform.com/managed-by` label has one of the
+`managedBy` values, so objects managed by others cannot be changed or relabeled. Subresources are
+not covered.
+
+```yaml
+admissionPolicy:
+  create: true
+  allowedWrites:
+    - namespaces: [gateways]
+      apiGroups: [security.istio.io]
+      resources: [authorizationpolicies, requestauthentications]
+      managedBy: [http-route-access-control, http-route-access-control-baseline]
+```
+
+Admission policies and webhooks are evaluated independently: if another one in the cluster
+denies these writes, it needs its own exception.
+
+### Checking and turning it off
+
+A denied write fails with `ValidatingAdmissionPolicy '<release>-<namespace>-namespaces' ... denied
+request` followed by the rule it broke, for example that the namespace is not labeled
+`nullplatform=true`. List the policy with `kubectl get validatingadmissionpolicy`. Set
+`admissionPolicy.create: false` to remove the policy and its binding.
+
 ## Configuration
 
 {{ template "chart.valuesSection" . }}
