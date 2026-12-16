@@ -1,6 +1,6 @@
 # nullplatform-agent
 
-![Version: 5.0.0](https://img.shields.io/badge/Version-5.0.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
+![Version: 5.1.0](https://img.shields.io/badge/Version-5.1.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
 
 Agent used to interact with services, scopes and telemetry inside a cluster
 
@@ -29,12 +29,74 @@ following the newest release, which is what the chart did by default up to 3.x.
 
 * <https://github.com/nullplatform/helm-charts>
 
+## Admission policy
+
+`admissionPolicy.create: true` adds a ValidatingAdmissionPolicy that keeps the writes of the agent
+and its workers inside namespaces labeled `nullplatform=true`. It is off by default and needs
+Kubernetes 1.30+.
+
+It applies to the agent's ServiceAccount, every `worker.serviceAccounts` entry and the `default`
+ServiceAccount of each worker namespace. For them:
+
+- create, update, delete and exec are allowed only in namespaces labeled `nullplatform=true`;
+- a namespace can be created only with that label and a name that is not reserved (`default`,
+  `kube-*`, the agent and worker namespaces, and `admissionPolicy.reservedNamespaces`);
+- namespaces cannot be modified or deleted, and cluster-scoped objects cannot be written.
+
+The policy only covers writes: what the agent and its workers can read is set by RBAC alone.
+
+### Before turning it on
+
+Label the existing namespaces the agent and its workers write to:
+
+- the agent namespace, where the agent creates its workers, and any other worker namespace;
+- the workload namespace (`K8S_NAMESPACE`), where the k8s scope keeps its deploy lock;
+- any other existing namespace where scopes or services run.
+
+```bash
+kubectl label namespace <namespace> nullplatform=true
+```
+
+Namespaces created by the k8s scope already carry the label.
+
+### Writes outside labeled namespaces
+
+Some packages manage objects in a shared namespace that should not carry the label, such as the
+Istio policies endpoint-exposer manages in the gateway namespace. List those writes in
+`admissionPolicy.allowedWrites`. A write passes only on the listed namespaces, API groups and
+resources, and only on objects whose `nullplatform.com/managed-by` label has one of the
+`managedBy` values, so objects managed by others cannot be changed or relabeled. Subresources are
+not covered.
+
+```yaml
+admissionPolicy:
+  create: true
+  allowedWrites:
+    - namespaces: [gateways]
+      apiGroups: [security.istio.io]
+      resources: [authorizationpolicies, requestauthentications]
+      managedBy: [http-route-access-control, http-route-access-control-baseline]
+```
+
+Admission policies and webhooks are evaluated independently: if another one in the cluster
+denies these writes, it needs its own exception.
+
+### Checking and turning it off
+
+A denied write fails with `ValidatingAdmissionPolicy '<release>-<namespace>-namespaces' ... denied
+request` followed by the rule it broke, for example that the namespace is not labeled
+`nullplatform=true`. List the policy with `kubectl get validatingadmissionpolicy`. Set
+`admissionPolicy.create: false` to remove the policy and its binding.
+
 ## Configuration
 
 ## Values
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| admissionPolicy | object | `{"allowedWrites":[],"create":false,"reservedNamespaces":[]}` | ValidatingAdmissionPolicy that confines the writes of the agent and its workers to namespaces labeled `nullplatform=true`, whatever their RBAC scope. It matches the agent's ServiceAccount, every `worker.serviceAccounts` entry and `default` in each worker namespace. They may create, update, delete and exec only in labeled namespaces, create a namespace only with that label and a name that is not reserved, and never modify or delete a namespace. The worker namespaces and the deploy lock namespace (`K8S_NAMESPACE`) need the label too, or the agent cannot create its workers or take the lock. Off by default: label those namespaces first, then turn it on. Always Deny, with failurePolicy Fail. Needs Kubernetes 1.30+. |
+| admissionPolicy.allowedWrites | list | `[]` | Writes allowed in namespaces without the label, e.g. the gateway namespace for services that manage Istio policies there. A write passes only when the namespace, API group and resource are listed and the object carries `nullplatform.com/managed-by` with one of the `managedBy` values: on the new object for create, on the existing one for delete, and on both for update, so objects managed by others cannot be changed or relabeled. It applies to the resource itself, not to its subresources. `serviceAccounts` limits the entry to the agent's ServiceAccount or `worker.serviceAccounts` names (empty: every identity the policy matches). Every field but `serviceAccounts` is required and `*` is not accepted. Admission policies only deny: another policy or webhook in the cluster that denies these writes needs its own exception. |
+| admissionPolicy.reservedNamespaces | list | `[]` | Namespaces that cannot be created, besides `default`, `kube-*`, the agent's namespace and the worker namespaces, which are always reserved. |
 | affinity | object | `{}` |  |
 | args[0] | string | `"--tags=$(TAGS)"` |  |
 | args[1] | string | `"--apikey=$(NP_API_KEY)"` |  |
@@ -72,8 +134,11 @@ following the newest release, which is what the chart did by default up to 3.x.
 | livenessProbe.httpGet.port | int | `8080` |  |
 | nameOverride | string | `""` |  |
 | namespace | string | `"nullplatform-tools"` |  |
+| networkPolicy | object | `{"create":true}` | NetworkPolicy that denies all inbound traffic to the agent pod. The agent opens every connection itself; kubelet probes from its node are not affected. |
 | nodeSelector | object | `{}` |  |
-| podAnnotations | object | `{"cluster-autoscaler.kubernetes.io/safe-to-evict":"false","karpenter.sh/do-not-disrupt":"true","name":"nullplatform-agent"}` | Pod annotations. The defaults keep node autoscalers from evicting the agent to consolidate or scale down its node: an eviction kills the actions running on it (a deploy fails mid-way and leaves its resources behind). Each autoscaler reads its own key and ignores the other, and a cluster without them ignores both: `karpenter.sh/do-not-disrupt` for Karpenter (EKS Auto Mode, AKS node auto-provisioning) and `cluster-autoscaler.kubernetes.io/safe-to-evict` for Cluster Autoscaler (EKS managed node groups, AKS, GKE). With Karpenter the agent's node is then never consolidated or expired; give the NodePool a `terminationGracePeriod` if its nodes must still rotate. |
+| podAnnotations."cluster-autoscaler.kubernetes.io/safe-to-evict" | string | `"false"` |  |
+| podAnnotations."karpenter.sh/do-not-disrupt" | string | `"true"` |  |
+| podAnnotations.name | string | `"nullplatform-agent"` |  |
 | podDisruptionBudget | object | `{"enabled":false}` | Optional PodDisruptionBudget for the agent. Off by default: with a single replica a budget that allows no eviction blocks node drains and cluster upgrades, so the chart refuses `maxUnavailable: 0` and a `minAvailable` that is not below the replica count. Set either minAvailable or maxUnavailable; with neither, the budget uses maxUnavailable: 1. |
 | podLabels.name | string | `"nullplatform-agent"` |  |
 | podSecurityContext | object | `{}` |  |
@@ -124,7 +189,7 @@ following the newest release, which is what the chart did by default up to 3.x.
 | worker.grpcPort | int | `50051` |  |
 | worker.idleTTL | string | `""` |  |
 | worker.namespace | string | `""` |  |
-| worker.networkPolicy.create | bool | `false` |  |
+| worker.networkPolicy.create | bool | `true` |  |
 | worker.patches | list | `[]` |  |
 | worker.pins | list | `[]` |  |
 | worker.rbac | object | `{"create":true}` | Grant the agent the Role it needs to manage workers in every worker namespace. |
