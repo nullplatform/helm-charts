@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.1.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-5.0.0...nullplatform-agent-5.1.0) (2026-12-16)
+
+
+### Features
+
+* **agent:** add an opt-in admission policy for the agent and its workers ([45ba45c](https://github.com/nullplatform/helm-charts/commit/45ba45c335714b1594d43fe628f89bd293255baa))
+* **agent:** deny inbound traffic to the agent and its workers by default ([abd6d21](https://github.com/nullplatform/helm-charts/commit/abd6d21398f8ff517a0065b548612d0c8873e7f5))
+
+
+### Bug Fixes
+
+* **agent:** apply admissionPolicy.allowedWrites to resources, not subresources ([9d6ce95](https://github.com/nullplatform/helm-charts/commit/9d6ce950d94d740a5d397092f15b1402b19b6400))
+
 ## [5.0.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-agent-4.0.0...nullplatform-agent-5.0.0) (2026-12-02)
 
 
