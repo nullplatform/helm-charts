@@ -38,7 +38,10 @@ ServiceAccount of each worker namespace. For them:
 
 - create, update, delete and exec are allowed only in namespaces labeled `nullplatform=true`;
 - a namespace can be created only with that label and a name that is not reserved (`default`,
-  `kube-*`, the agent and worker namespaces, and `admissionPolicy.reservedNamespaces`);
+  `kube-*`, `nullplatform-tools`, the agent and worker namespaces, and
+  `admissionPolicy.reservedNamespaces`);
+- when the agent does not run in `nullplatform-tools`, nothing is written there, labeled or not,
+  except through `allowedWrites`;
 - namespaces cannot be modified or deleted, and cluster-scoped objects cannot be written.
 
 The policy only covers writes: what the agent and its workers can read is set by RBAC alone.
@@ -85,6 +88,72 @@ A denied write fails with `ValidatingAdmissionPolicy '<release>-<namespace>-name
 request` followed by the rule it broke, for example that the namespace is not labeled
 `nullplatform=true`. List the policy with `kubectl get validatingadmissionpolicy`. Set
 `admissionPolicy.create: false` to remove the policy and its binding.
+
+## Permissions only in labeled namespaces
+
+With `scope: labeled`, the ServiceAccount that runs scopes has their permissions (secrets, logs,
+exec, deployments) only in namespaces labeled `nullplatform=true`, instead of the whole cluster. It
+creates its own RoleBinding the first time it works in each one. Set it on:
+
+- the `worker.serviceAccounts` entry that runs the packages that create namespaces, or
+- `serviceAccount`, when the agent runs scopes itself or its workers share its ServiceAccount.
+
+```yaml
+admissionPolicy:
+  create: true
+serviceAccount:
+  role:
+    executesScopes: false
+worker:
+  allowedRegistries: ["public.ecr.aws/nullplatform/*"]
+  serviceAccounts:
+    - name: np-worker-containers
+      packages: [np-containers, np-scheduled-task]
+      scope: labeled
+      gatewayNamespaces: [gateways]
+```
+
+Workers need `worker.allowedRegistries` or `worker.pins`: without them the agent starts none.
+
+It needs:
+
+- `admissionPolicy.create: true`. RBAC cannot limit where a ServiceAccount creates RoleBindings; the
+  policy allows only that one ServiceAccount to create them, only for itself and that role, and only
+  in labeled namespaces that are not reserved. Do not remove the policy while `labeled` is in use.
+- A nullplatform/scopes version that creates the RoleBinding.
+- A single ServiceAccount with this scope. Packages that create namespaces must share it.
+- The label on every existing namespace with scopes, and on the deploy lock's (`K8S_NAMESPACE`,
+  `nullplatform` by default), before switching: scopes in a namespace without it are no longer
+  found or deployed. Namespaces created by nullplatform already carry it. The release notes list the
+  namespaces found without it. The deploy lock cannot be kept in a reserved namespace: the chart
+  refuses it.
+
+Nothing changes until `scope: labeled` is set: the default stays `cluster`.
+
+With `labeled`, the policy also:
+
+- leaves every other ServiceAccount it matches (the agent's, other workers') without RBAC writes:
+  only the labeled one creates RoleBindings, and `allowedWrites` never covers RBAC;
+- reserves the `gatewayNamespaces` too: no namespace and no RoleBinding is created there;
+- allows no write in `admissionPolicy.reservedNamespaces`, labeled or not, except through
+  `allowedWrites`. List there the namespaces of components installed later, and the base chart's
+  namespace if it is not `nullplatform-tools`;
+- accepts on a namespace it creates only the label `nullplatform`.
+
+Cluster-wide, the ServiceAccount keeps `get`, `list` and `create` on namespaces, `list` on ingress
+classes, `create` on RoleBindings and `bind` on its own ClusterRole. `gatewayNamespaces` adds `get`
+on gateways, services and ingresses in namespaces without the label, which the k8s scope reads in
+the gateway namespace. `labeled` applies to the nullplatform/scopes rules only: a ServiceAccount
+with its own `rules` cannot use it.
+
+Helm does not own the RoleBindings the ServiceAccount creates. Removing the label from a namespace
+does not remove its RoleBinding: the ServiceAccount keeps its permissions there until the RoleBinding
+is deleted. They grant nothing once the release is uninstalled, because its ClusterRole is gone, but
+installing the release again with the same names makes them effective again. They carry a label:
+
+```bash
+kubectl delete rolebinding -A -l nullplatform.com/namespace-access=true
+```
 
 ## Configuration
 
