@@ -1,7 +1,7 @@
 {{- $labeled := include "agent.labeledIdentity" . | fromJson }}
 {{- if $labeled }}
 {{- /* Namespaces scopes use: those holding scope objects, and the deploy lock's */}}
-{{- $candidates := list (.Values.configuration.values.K8S_NAMESPACE | default "nullplatform") }}
+{{- $candidates := include "agent.lockNamespaces" . | fromJsonArray }}
 {{- range $kind := list (list "apps/v1" "Deployment") (list "batch/v1" "CronJob") (list "v1" "Service") }}
 {{- range (lookup (index $kind 0) (index $kind 1) "" "").items | default list }}
 {{- if and .metadata.labels (eq (index .metadata.labels "nullplatform" | default "") "true") (hasKey .metadata.labels "scope_id") }}

@@ -15,7 +15,8 @@
 {{- $users = append $users (printf "system:serviceaccount:%s:default" .) }}
 {{- end }}
 {{- end }}
-{{- $reserved := concat (list "default" .Values.namespace) $workerNamespaces (.Values.admissionPolicy.reservedNamespaces | default list) | uniq }}
+{{- /* nullplatform-tools: the base chart's namespace (log controller, metrics, their credentials), wherever the agent runs */}}
+{{- $reserved := concat (list "default" "nullplatform-tools" .Values.namespace) $workerNamespaces (.Values.admissionPolicy.reservedNamespaces | default list) | uniq }}
 {{- $name := printf "%s-%s-namespaces" .Release.Name .Values.namespace }}
 {{- $workerSAs := dict }}
 {{- if include "agent.workersEnabled" . }}
@@ -24,6 +25,13 @@
 {{- end }}
 {{- end }}
 {{- $labeled := include "agent.labeledIdentity" . | fromJson }}
+{{- if $labeled }}
+{{- range include "agent.lockNamespaces" . | fromJsonArray }}
+{{- if or (has . $reserved) (hasPrefix "kube-" .) }}
+{{- fail (printf "scope=labeled: the deploy lock namespace %s (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE) is reserved, so %s cannot bind itself there. Use a namespace where scopes run, labeled nullplatform=true" . $labeled.name) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $allowedWrites := list }}
 {{- range $i, $w := .Values.admissionPolicy.allowedWrites | default list }}
 {{- range $field := list "namespaces" "apiGroups" "resources" "managedBy" }}

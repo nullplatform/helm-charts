@@ -539,13 +539,14 @@ RoleBinding in each namespace labeled nullplatform=true. Empty when none has it.
 {{- fail "serviceAccount.scope=labeled has nothing to grant: the agent does not run scopes itself (serviceAccount.role.executesScopes) and serviceAccount.role.rules is empty. Set scope=labeled on the worker.serviceAccounts entry that runs them" -}}
 {{- end -}}
 {{- $name := include "agent.serviceAccountName" . -}}
-{{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name)) -}}
+{{- $rules := ternary list (.Values.serviceAccount.role.rules | default list) (not (empty (include "agent.executesScopes" .))) -}}
+{{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name) "probe" (include "agent.rbacProbe" $rules)) -}}
 {{- end -}}
 {{- if include "agent.workersEnabled" . -}}
 {{- $workerNamespace := include "agent.workerNamespace" . -}}
 {{- range .Values.worker.serviceAccounts | default list -}}
 {{- if eq (.scope | default "cluster") "labeled" -}}
-{{- $found = append $found (dict "agent" false "name" .name "namespace" $workerNamespace "role" (printf "%s-%s-%s" $.Release.Name $workerNamespace .name)) -}}
+{{- $found = append $found (dict "agent" false "name" .name "namespace" $workerNamespace "role" (printf "%s-%s-%s" $.Release.Name $workerNamespace .name) "probe" (include "agent.rbacProbe" (.rules | default list))) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -561,6 +562,13 @@ RoleBinding in each namespace labeled nullplatform=true. Empty when none has it.
 {{- end -}}
 {{- if and (not $identity.agent) (include "agent.executesScopes" .) (eq $agentScope "cluster") -}}
 {{- fail (printf "scope=labeled on %s has no effect while the agent's ServiceAccount keeps the same rules in the whole cluster: set serviceAccount.role.executesScopes=false, or serviceAccount.scope=namespace" $identity.name) -}}
+{{- end -}}
+{{- if and $identity.agent (include "agent.workersEnabled" .) -}}
+{{- range .Values.worker.serviceAccounts | default list -}}
+{{- if and (empty .rules) (ne (.scope | default "cluster") "labeled") -}}
+{{- fail (printf "serviceAccount.scope=labeled has no effect while worker.serviceAccounts entry %s keeps the scopes rules (empty rules) with scope=%s: drop the entry so its packages run with the agent's ServiceAccount, or set scope=labeled on it instead of on serviceAccount" .name (.scope | default "cluster")) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- toJson $identity -}}
 {{- else -}}
@@ -578,6 +586,10 @@ What the scope scripts need to create that RoleBinding.
   value: {{ $labeled.role | quote }}
 - name: NP_RBAC_SUBJECT
   value: {{ printf "%s:%s" $labeled.namespace $labeled.name | quote }}
+{{- if $labeled.probe }}
+- name: NP_RBAC_PROBE
+  value: {{ $labeled.probe | quote }}
+{{- end }}
 {{- end }}
 {{- end -}}
 
@@ -616,6 +628,9 @@ roleRef:
 
 {{- define "agent.rbacObjects" -}}
 {{- $root := .root -}}
+{{- if and .namespaceRoles (ne .scope "labeled") -}}
+{{- fail (printf "namespaceRoles is set on %s with scope=%s: it only applies with scope=labeled" .serviceAccount .scope) -}}
+{{- end -}}
 {{- $scopesPreset := and (empty .rules) .defaultToScopes -}}
 {{- $rules := .rules -}}
 {{- if $scopesPreset -}}
@@ -755,4 +770,46 @@ rules:
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{/*
+Namespaces where the scopes keep the deploy lock: NP_DEPLOY_LOCK_NAMESPACE, else
+K8S_NAMESPACE, from the agent's configuration and from the worker patches; the
+scopes' default when none is set.
+*/}}
+{{- define "agent.lockNamespaces" -}}
+{{- $found := list -}}
+{{- $sources := list (.Values.configuration.values | default dict) -}}
+{{- range .Values.worker.patches | default list -}}
+{{- range ((.merge | default dict).spec | default dict).containers | default list -}}
+{{- $env := dict -}}
+{{- range .env | default list -}}{{- if .value -}}{{- $_ := set $env .name .value -}}{{- end -}}{{- end -}}
+{{- $sources = append $sources $env -}}
+{{- end -}}
+{{- end -}}
+{{- range $sources -}}
+{{- $ns := index . "NP_DEPLOY_LOCK_NAMESPACE" | default (index . "K8S_NAMESPACE") -}}
+{{- if $ns -}}{{- $found = append $found (toString $ns) -}}{{- end -}}
+{{- end -}}
+{{- if not $found -}}{{- $found = list "nullplatform" -}}{{- end -}}
+{{- $found | uniq | toJson -}}
+{{- end -}}
+
+{{/*
+"<verb> <resource>[.<group>]" the scopes check to tell whether the RoleBinding
+works in a namespace, from custom rules: the first one the ServiceAccount does
+not also have cluster-wide. Empty for the nullplatform/scopes rules, whose
+check is the scripts' default.
+*/}}
+{{- define "agent.rbacProbe" -}}
+{{- $probe := "" -}}
+{{- range . -}}
+{{- $resource := first (.resources | default list) | default "" -}}
+{{- $verb := first (.verbs | default list) | default "" -}}
+{{- if and (not $probe) $resource $verb (not (has $resource (list "namespaces" "ingressclasses" "rolebindings"))) (not (contains "/" $resource)) -}}
+{{- $group := first (.apiGroups | default list) | default "" -}}
+{{- $probe = printf "%s %s%s" $verb $resource (ternary (printf ".%s" $group) "" (ne $group "")) -}}
+{{- end -}}
+{{- end -}}
+{{- $probe -}}
 {{- end -}}

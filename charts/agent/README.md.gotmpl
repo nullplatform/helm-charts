@@ -38,7 +38,8 @@ ServiceAccount of each worker namespace. For them:
 
 - create, update, delete and exec are allowed only in namespaces labeled `nullplatform=true`;
 - a namespace can be created only with that label and a name that is not reserved (`default`,
-  `kube-*`, the agent and worker namespaces, and `admissionPolicy.reservedNamespaces`);
+  `kube-*`, `nullplatform-tools`, the agent and worker namespaces, and
+  `admissionPolicy.reservedNamespaces`);
 - namespaces cannot be modified or deleted, and cluster-scoped objects cannot be written.
 
 The policy only covers writes: what the agent and its workers can read is set by RBAC alone.
@@ -120,17 +121,20 @@ It needs:
 - The label on every existing namespace with scopes, and on the deploy lock's (`K8S_NAMESPACE`,
   `nullplatform` by default), before switching: scopes in a namespace without it are no longer
   found or deployed. Namespaces created by nullplatform already carry it. The release notes list the
-  namespaces found without it.
+  namespaces found without it. The deploy lock cannot be kept in a reserved namespace: the chart
+  refuses it.
 
 Nothing changes until `scope: labeled` is set: the default stays `cluster`.
 
 Cluster-wide, the ServiceAccount keeps `get`, `list` and `create` on namespaces, `list` on ingress
-classes and `create` on RoleBindings. `namespaceRoles` adds what it needs in namespaces without the
+classes, `create` on RoleBindings and `bind` on its own ClusterRole. `namespaceRoles` adds what it needs in namespaces without the
 label. An entry without `rules` grants `get` on gateways, services and ingresses, which the k8s scope
 reads in the gateway namespace.
 
-Helm does not own the RoleBindings the ServiceAccount creates. They grant nothing once the release is
-uninstalled, because its ClusterRole is gone. To delete them, use the name of that ClusterRole:
+Helm does not own the RoleBindings the ServiceAccount creates. Removing the label from a namespace
+does not remove its RoleBinding: the ServiceAccount keeps its permissions there until the RoleBinding
+is deleted. They grant nothing once the release is uninstalled, because its ClusterRole is gone, but
+installing the release again with the same names makes them effective again. To delete them, use the name of that ClusterRole:
 `<release>-<worker namespace>-<ServiceAccount>` for a worker, `<ServiceAccount>-role` for the agent.
 
 ```bash

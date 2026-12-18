@@ -123,8 +123,9 @@ networkPolicy:
 # Always Deny, with failurePolicy Fail. Needs Kubernetes 1.30+.
 admissionPolicy:
   create: false
-  # -- Namespaces that cannot be created, besides `default`, `kube-*`, the
-  # agent's namespace and the worker namespaces, which are always reserved.
+  # -- Namespaces that cannot be created, besides `default`, `kube-*`,
+  # `nullplatform-tools`, the agent's namespace and the worker namespaces, which
+  # are always reserved. With `scope: labeled` no RoleBinding is created in them.
   reservedNamespaces: []
   # -- Writes allowed in namespaces without the label, e.g. the gateway
   # namespace for services that manage Istio policies there. A write passes
