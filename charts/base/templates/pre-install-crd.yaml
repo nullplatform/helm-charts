@@ -5,6 +5,7 @@ metadata:
   name: install-gateway-api-crds
   annotations:
     "helm.sh/hook": "pre-install,pre-upgrade"
+    "helm.sh/hook-delete-policy": "before-hook-creation,hook-succeeded"
 spec:
   template:
     spec:

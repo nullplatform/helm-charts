@@ -439,6 +439,9 @@ topologySpreadConstraints:
 {{- $spec := dict "serviceAccountName" .name -}}
 {{- if eq (.scope | default "cluster") "labeled" -}}
 {{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (include "agent.labeledEnv" $ | fromYamlArray))) -}}
+{{- else if and $labeled $labeled.agent -}}
+{{- /* Undo the patch above: this worker runs with its own ServiceAccount */ -}}
+{{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (list (dict "name" "NP_RBAC_CLUSTER_ROLE" "value" "") (dict "name" "NP_RBAC_SUBJECT" "value" "") (dict "name" "NP_RBAC_PROBE" "value" "")))) -}}
 {{- end -}}
 {{- $merge := dict "spec" $spec -}}
 {{- with .podLabels -}}
@@ -631,6 +634,9 @@ roleRef:
 {{- if and .namespaceRoles (ne .scope "labeled") -}}
 {{- fail (printf "namespaceRoles is set on %s with scope=%s: it only applies with scope=labeled" .serviceAccount .scope) -}}
 {{- end -}}
+{{- if and .additionalNamespaces (eq .scope "labeled") -}}
+{{- fail (printf "additionalNamespaces is set on %s with scope=labeled: it only applies with scope=namespace. Label those namespaces nullplatform=true, or use namespaceRoles for read-only access" .serviceAccount) -}}
+{{- end -}}
 {{- $scopesPreset := and (empty .rules) .defaultToScopes -}}
 {{- $rules := .rules -}}
 {{- if $scopesPreset -}}
@@ -777,6 +783,27 @@ Namespaces where the scopes keep the deploy lock: NP_DEPLOY_LOCK_NAMESPACE, else
 K8S_NAMESPACE, from the agent's configuration and from the worker patches; the
 scopes' default when none is set.
 */}}
+{{/*
+CEL: whether the expression .var is one of .names or starts with one of .prefixes.
+*/}}
+{{- define "agent.reservedCheck" -}}
+{{- $var := .var -}}
+{{- $terms := list (printf "%s in %s" $var (toJson .names)) -}}
+{{- range .prefixes -}}{{- $terms = append $terms (printf "%s.startsWith(%s)" $var (toJson .)) -}}{{- end -}}
+({{ join " || " $terms }})
+{{- end -}}
+
+{{/*
+Namespaces the namespaceRoles of the agent and its workers grant reads in.
+*/}}
+{{- define "agent.namespaceRoleNamespaces" -}}
+{{- $found := list -}}
+{{- $grants := .Values.serviceAccount.namespaceRoles | default list -}}
+{{- range .Values.worker.serviceAccounts | default list -}}{{- $grants = concat $grants (.namespaceRoles | default list) -}}{{- end -}}
+{{- range $grants -}}{{- $found = concat $found (.namespaces | default list) -}}{{- end -}}
+{{- $found | uniq | toJson -}}
+{{- end -}}
+
 {{- define "agent.lockNamespaces" -}}
 {{- $found := list -}}
 {{- $sources := list (.Values.configuration.values | default dict) -}}

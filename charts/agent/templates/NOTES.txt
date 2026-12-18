@@ -11,10 +11,18 @@
 {{- end }}
 {{- $namespaces := lookup "v1" "Namespace" "" "" }}
 {{- $missing := list }}
+{{- $absentLocks := list }}
 {{- range $name := $candidates | uniq | sortAlpha }}
 {{- $ns := lookup "v1" "Namespace" "" $name }}
 {{- if and $ns (ne (index ($ns.metadata.labels | default dict) "nullplatform" | default "") "true") }}
 {{- $missing = append $missing $name }}
+{{- end }}
+{{- end }}
+{{- if $namespaces }}
+{{- range include "agent.lockNamespaces" . | fromJsonArray }}
+{{- if not (lookup "v1" "Namespace" "" .) }}
+{{- $absentLocks = append $absentLocks . }}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -37,8 +45,15 @@ Found without the label:
 {{- range $missing }}
   - {{ . }}
 {{- end }}
-{{- else }}
+{{- else if not $absentLocks }}
 
 Every namespace found with scopes, and the deploy lock's, has the label.
 {{- end }}
+{{- if $absentLocks }}
+
+The deploy lock's namespace does not exist yet, so deployments will fail until it is created with the label:
+{{- range $absentLocks }}
+  kubectl create namespace {{ . }} && kubectl label namespace {{ . }} nullplatform=true
 {{- end }}
+{{- end }}
+{{- end -}}

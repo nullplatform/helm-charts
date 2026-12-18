@@ -15,8 +15,15 @@
 {{- $users = append $users (printf "system:serviceaccount:%s:default" .) }}
 {{- end }}
 {{- end }}
-{{- /* nullplatform-tools: the base chart's namespace (log controller, metrics, their credentials), wherever the agent runs */}}
-{{- $reserved := concat (list "default" "nullplatform-tools" .Values.namespace) $workerNamespaces (.Values.admissionPolicy.reservedNamespaces | default list) | uniq }}
+{{- /* The base chart's namespace (log controller, metrics, their credentials), wherever the agent runs */}}
+{{- $toolsNamespace := .Values.admissionPolicy.toolsNamespace | default "nullplatform-tools" }}
+{{- $reserved := concat (list "default" $toolsNamespace .Values.namespace) $workerNamespaces (.Values.admissionPolicy.reservedNamespaces | default list) }}
+{{- $reservedPrefixes := list "kube-" }}
+{{- /* No writes there besides allowedWrites, labeled or not, unless the agent or its workers run there */}}
+{{- $protected := list }}
+{{- if not (or (eq $toolsNamespace .Values.namespace) (has $toolsNamespace $workerNamespaces)) }}
+{{- $protected = list $toolsNamespace }}
+{{- end }}
 {{- $name := printf "%s-%s-namespaces" .Release.Name .Values.namespace }}
 {{- $workerSAs := dict }}
 {{- if include "agent.workersEnabled" . }}
@@ -26,12 +33,23 @@
 {{- end }}
 {{- $labeled := include "agent.labeledIdentity" . | fromJson }}
 {{- if $labeled }}
+{{- /* Namespaces scopes only read (gateways, namespaceRoles) and other platforms' own */}}
+{{- $reserved = concat $reserved (list "gateways") (include "agent.namespaceRoleNamespaces" . | fromJsonArray) }}
+{{- $reservedPrefixes = append $reservedPrefixes "openshift-" }}
+{{- end }}
+{{- $reserved = $reserved | uniq }}
+{{- if $labeled }}
 {{- range include "agent.lockNamespaces" . | fromJsonArray }}
-{{- if or (has . $reserved) (hasPrefix "kube-" .) }}
+{{- $lock := . }}
+{{- $prefixed := false }}
+{{- range $reservedPrefixes }}{{- if hasPrefix . $lock }}{{- $prefixed = true }}{{- end }}{{- end }}
+{{- if or (has . $reserved) $prefixed }}
 {{- fail (printf "scope=labeled: the deploy lock namespace %s (K8S_NAMESPACE or NP_DEPLOY_LOCK_NAMESPACE) is reserved, so %s cannot bind itself there. Use a namespace where scopes run, labeled nullplatform=true" . $labeled.name) }}
 {{- end }}
 {{- end }}
 {{- end }}
+{{- $namespaceLabels := concat (list "nullplatform" "kubernetes.io/metadata.name") (.Values.admissionPolicy.namespaceLabels | default list) | uniq }}
+{{- $namespaceAnnotations := concat (list "kubectl.kubernetes.io/last-applied-configuration") (.Values.admissionPolicy.namespaceAnnotations | default list) | uniq }}
 {{- $allowedWrites := list }}
 {{- range $i, $w := .Values.admissionPolicy.allowedWrites | default list }}
 {{- range $field := list "namespaces" "apiGroups" "resources" "managedBy" }}
@@ -120,13 +138,26 @@ spec:
       messageExpression: '"namespace " + object.metadata.name + " must be created with the label nullplatform=true"'
     - expression: >-
         !variables.isNamespace || request.operation != "CREATE" ||
-        !(object.metadata.name in {{ toJson $reserved }} || object.metadata.name.startsWith("kube-"))
+        !{{ include "agent.reservedCheck" (dict "var" "object.metadata.name" "names" $reserved "prefixes" $reservedPrefixes) }}
       messageExpression: '"namespace " + object.metadata.name + " is reserved and cannot be created by " + request.userInfo.username'
     - expression: variables.isNamespace || variables.targetNamespace != ""
       messageExpression: '"cluster-scoped " + request.resource.resource + " cannot be written by " + request.userInfo.username'
     - expression: variables.isNamespace || variables.targetNamespace == "" || variables.labeled || variables.allowedWrite
       messageExpression: '"namespace " + variables.targetNamespace + " is not labeled nullplatform=true: " + request.userInfo.username + " can only write in namespaces with that label"'
+    {{- if or $protected $labeled }}
+    - expression: >-
+        variables.isNamespace || variables.allowedWrite ||
+        !{{ include "agent.reservedCheck" (dict "var" "variables.targetNamespace" "names" $protected "prefixes" (list "kube-")) }}
+      messageExpression: '"namespace " + variables.targetNamespace + " is reserved: " + request.userInfo.username + " cannot write in it"'
+    {{- end }}
     {{- if $labeled }}
+    # Namespaces it creates carry only the metadata scopes set, plus what
+    # admissionPolicy.namespaceLabels and namespaceAnnotations allow.
+    - expression: >-
+        !variables.isNamespace || request.operation != "CREATE" ||
+        ((!has(object.metadata.labels) || object.metadata.labels.all(k, k in {{ toJson $namespaceLabels }})) &&
+         (!has(object.metadata.annotations) || object.metadata.annotations.all(k, k in {{ toJson $namespaceAnnotations }})))
+      messageExpression: '"namespace " + object.metadata.name + " can only be created with the labels {{ join ", " $namespaceLabels }} and the annotations {{ join ", " $namespaceAnnotations }}"'
     # The only RBAC write: the scope=labeled ServiceAccount binding its own
     # ClusterRole to itself where scopes run. Never in a reserved namespace,
     # labeled or not: the agent and the workers run there with their own
@@ -136,7 +167,7 @@ spec:
         (request.resource.resource == "rolebindings" && request.operation == "CREATE" &&
          request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" $labeled.namespace $labeled.name | toJson }} &&
          variables.labeled &&
-         !(variables.targetNamespace in {{ toJson $reserved }} || variables.targetNamespace.startsWith("kube-")) &&
+         !{{ include "agent.reservedCheck" (dict "var" "variables.targetNamespace" "names" $reserved "prefixes" $reservedPrefixes) }} &&
          object.roleRef.kind == "ClusterRole" && object.roleRef.name == {{ toJson $labeled.role }} &&
          has(object.subjects) && size(object.subjects) == 1 &&
          object.subjects[0].kind == "ServiceAccount" &&
