@@ -86,6 +86,59 @@ request` followed by the rule it broke, for example that the namespace is not la
 `nullplatform=true`. List the policy with `kubectl get validatingadmissionpolicy`. Set
 `admissionPolicy.create: false` to remove the policy and its binding.
 
+## Permissions only in labeled namespaces
+
+With `scope: labeled`, the ServiceAccount that runs scopes has their permissions (secrets, logs,
+exec, deployments) only in namespaces labeled `nullplatform=true`, instead of the whole cluster. It
+creates its own RoleBinding the first time it works in each one. Set it on:
+
+- the `worker.serviceAccounts` entry that runs the packages that create namespaces, or
+- `serviceAccount`, when the agent runs scopes itself or its workers share its ServiceAccount.
+
+```yaml
+admissionPolicy:
+  create: true
+serviceAccount:
+  role:
+    executesScopes: false
+worker:
+  serviceAccounts:
+    - name: np-worker-containers
+      packages: [np-containers, np-scheduled-task]
+      scope: labeled
+      namespaceRoles:
+        - namespaces: [gateways]
+```
+
+It needs:
+
+- `admissionPolicy.create: true`. RBAC cannot limit where a ServiceAccount creates RoleBindings; the
+  policy allows only that one ServiceAccount to create them, only for itself and that role, and only
+  in labeled namespaces that are not reserved. Do not remove the policy while `labeled` is in use.
+- A nullplatform/scopes version that creates the RoleBinding.
+- A single ServiceAccount with this scope. Packages that create namespaces must share it.
+- The label on every existing namespace with scopes, and on the deploy lock's (`K8S_NAMESPACE`,
+  `nullplatform` by default), before switching: scopes in a namespace without it are no longer
+  found or deployed. Namespaces created by nullplatform already carry it. The release notes list the
+  namespaces found without it.
+
+Nothing changes until `scope: labeled` is set: the default stays `cluster`.
+
+Cluster-wide, the ServiceAccount keeps `get`, `list` and `create` on namespaces, `list` on ingress
+classes and `create` on RoleBindings. `namespaceRoles` adds what it needs in namespaces without the
+label. An entry without `rules` grants `get` on gateways, services and ingresses, which the k8s scope
+reads in the gateway namespace.
+
+Helm does not own the RoleBindings the ServiceAccount creates. They grant nothing once the release is
+uninstalled, because its ClusterRole is gone. To delete them, use the name of that ClusterRole:
+`<release>-<worker namespace>-<ServiceAccount>` for a worker, `<ServiceAccount>-role` for the agent.
+
+```bash
+kubectl get rolebindings -A --field-selector metadata.name=<name> \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' |
+  xargs -I{} kubectl delete rolebinding <name> -n {}
+```
+
 ## Configuration
 
 {{ template "chart.valuesSection" . }}

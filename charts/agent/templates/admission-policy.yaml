@@ -23,6 +23,7 @@
 {{- $_ := set $workerSAs .name (printf "system:serviceaccount:%s:%s" (include "agent.workerNamespace" $) .name) }}
 {{- end }}
 {{- end }}
+{{- $labeled := include "agent.labeledIdentity" . | fromJson }}
 {{- $allowedWrites := list }}
 {{- range $i, $w := .Values.admissionPolicy.allowedWrites | default list }}
 {{- range $field := list "namespaces" "apiGroups" "resources" "managedBy" }}
@@ -117,6 +118,24 @@ spec:
       messageExpression: '"cluster-scoped " + request.resource.resource + " cannot be written by " + request.userInfo.username'
     - expression: variables.isNamespace || variables.targetNamespace == "" || variables.labeled || variables.allowedWrite
       messageExpression: '"namespace " + variables.targetNamespace + " is not labeled nullplatform=true: " + request.userInfo.username + " can only write in namespaces with that label"'
+    {{- if $labeled }}
+    # The only RBAC write: the scope=labeled ServiceAccount binding its own
+    # ClusterRole to itself where scopes run. Never in a reserved namespace,
+    # labeled or not: the agent and the workers run there with their own
+    # ServiceAccounts.
+    - expression: >-
+        request.resource.group != "rbac.authorization.k8s.io" ||
+        (request.resource.resource == "rolebindings" && request.operation == "CREATE" &&
+         request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" $labeled.namespace $labeled.name | toJson }} &&
+         variables.labeled &&
+         !(variables.targetNamespace in {{ toJson $reserved }} || variables.targetNamespace.startsWith("kube-")) &&
+         object.roleRef.kind == "ClusterRole" && object.roleRef.name == {{ toJson $labeled.role }} &&
+         has(object.subjects) && size(object.subjects) == 1 &&
+         object.subjects[0].kind == "ServiceAccount" &&
+         object.subjects[0].name == {{ toJson $labeled.name }} &&
+         has(object.subjects[0].namespace) && object.subjects[0].namespace == {{ toJson $labeled.namespace }})
+      messageExpression: 'request.userInfo.username + " can only create the RoleBinding of {{ $labeled.role }} to {{ $labeled.namespace }}/{{ $labeled.name }}, in a namespace labeled nullplatform=true that is not reserved"'
+    {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

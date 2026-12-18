@@ -9,6 +9,7 @@
   "scope" (include "agent.rbacScope" .)
   "namespace" .Values.namespace
   "additionalNamespaces" .Values.serviceAccount.additionalNamespaces
+  "namespaceRoles" .Values.serviceAccount.namespaceRoles
   "serviceAccount" $saName
   "roleName" $roleName
   "bindingName" $bindingName

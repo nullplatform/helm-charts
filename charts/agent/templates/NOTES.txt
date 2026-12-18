@@ -1,0 +1,44 @@
+{{- $labeled := include "agent.labeledIdentity" . | fromJson }}
+{{- if $labeled }}
+{{- /* Namespaces scopes use: those holding scope objects, and the deploy lock's */}}
+{{- $candidates := list (.Values.configuration.values.K8S_NAMESPACE | default "nullplatform") }}
+{{- range $kind := list (list "apps/v1" "Deployment") (list "batch/v1" "CronJob") (list "v1" "Service") }}
+{{- range (lookup (index $kind 0) (index $kind 1) "" "").items | default list }}
+{{- if and .metadata.labels (eq (index .metadata.labels "nullplatform" | default "") "true") (hasKey .metadata.labels "scope_id") }}
+{{- $candidates = append $candidates .metadata.namespace }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $namespaces := lookup "v1" "Namespace" "" "" }}
+{{- $missing := list }}
+{{- range $name := $candidates | uniq | sortAlpha }}
+{{- $ns := lookup "v1" "Namespace" "" $name }}
+{{- if and $ns (ne (index ($ns.metadata.labels | default dict) "nullplatform" | default "") "true") }}
+{{- $missing = append $missing $name }}
+{{- end }}
+{{- end }}
+
+WARNING: {{ $labeled.namespace }}/{{ $labeled.name }} runs scopes with permissions only in namespaces
+labeled nullplatform=true (scope: labeled). In any other namespace it can no longer read,
+deploy, scale or delete scopes, nor keep the deploy lock.
+
+Namespaces created by nullplatform carry the label. Label the ones it did not create, where
+scopes run or the deploy lock is kept (K8S_NAMESPACE):
+
+  kubectl label namespace <namespace> nullplatform=true
+{{- if not $namespaces }}
+
+Could not check the cluster (rendered without access to it). List the namespaces with scopes:
+
+  kubectl get deployments,cronjobs,services -A -l nullplatform=true,scope_id -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | sort -u
+{{- else if $missing }}
+
+Found without the label:
+{{- range $missing }}
+  - {{ . }}
+{{- end }}
+{{- else }}
+
+Every namespace found with scopes, and the deploy lock's, has the label.
+{{- end }}
+{{- end }}
