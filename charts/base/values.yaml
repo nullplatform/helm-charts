@@ -134,6 +134,22 @@ gateway:
       minReplicas: 2
       maxReplicas: 10
     loadBalancerType: "external"  # Load balancer type (options: "internal", "external")
+  # Service-to-service HTTP listeners in-cluster-<port>: "shared" on gateway.internal, "dedicated" on a ClusterIP Gateway
+  inCluster:
+    enabled: false
+    mode: "shared"
+    ports:
+      - 80
+    hostname: "*.svc.cluster.local"
+    clusterDomain: "cluster.local"
+    routeOwnership: true
+    dedicated:
+      name: "gateway-in-cluster"
+      hostname: ""
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 10
+      resources: {}
 # Logging configurations
 logging:
   enabled: true
