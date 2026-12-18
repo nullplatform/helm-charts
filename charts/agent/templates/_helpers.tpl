@@ -441,7 +441,7 @@ topologySpreadConstraints:
 {{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (include "agent.labeledEnv" $ | fromYamlArray))) -}}
 {{- else if and $labeled $labeled.agent -}}
 {{- /* Undo the patch above: this worker runs with its own ServiceAccount */ -}}
-{{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (list (dict "name" "NP_RBAC_CLUSTER_ROLE" "value" "") (dict "name" "NP_RBAC_SUBJECT" "value" "") (dict "name" "NP_RBAC_PROBE" "value" "")))) -}}
+{{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (list (dict "name" "NP_RBAC_CLUSTER_ROLE" "value" "") (dict "name" "NP_RBAC_SUBJECT" "value" "")))) -}}
 {{- end -}}
 {{- $merge := dict "spec" $spec -}}
 {{- with .podLabels -}}
@@ -533,23 +533,24 @@ RoleBinding in each namespace labeled nullplatform=true. Empty when none has it.
 {{- define "agent.labeledIdentity" -}}
 {{- $found := list -}}
 {{- $agentScope := include "agent.rbacScope" . -}}
-{{- $agentRuns := or (include "agent.executesScopes" .) .Values.serviceAccount.role.rules -}}
 {{- if eq $agentScope "labeled" -}}
 {{- if not .Values.serviceAccount.create -}}
 {{- fail "serviceAccount.scope=labeled needs serviceAccount.create=true: the chart creates the roles together with the ServiceAccount" -}}
 {{- end -}}
-{{- if not $agentRuns -}}
-{{- fail "serviceAccount.scope=labeled has nothing to grant: the agent does not run scopes itself (serviceAccount.role.executesScopes) and serviceAccount.role.rules is empty. Set scope=labeled on the worker.serviceAccounts entry that runs them" -}}
+{{- if not (include "agent.executesScopes" .) -}}
+{{- fail "serviceAccount.scope=labeled only applies to the nullplatform/scopes rules, and the agent does not have them (serviceAccount.role.executesScopes is false). Set scope=labeled on the worker.serviceAccounts entry that runs scopes" -}}
 {{- end -}}
 {{- $name := include "agent.serviceAccountName" . -}}
-{{- $rules := ternary list (.Values.serviceAccount.role.rules | default list) (not (empty (include "agent.executesScopes" .))) -}}
-{{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name) "probe" (include "agent.rbacProbe" $rules)) -}}
+{{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name)) -}}
 {{- end -}}
 {{- if include "agent.workersEnabled" . -}}
 {{- $workerNamespace := include "agent.workerNamespace" . -}}
 {{- range .Values.worker.serviceAccounts | default list -}}
 {{- if eq (.scope | default "cluster") "labeled" -}}
-{{- $found = append $found (dict "agent" false "name" .name "namespace" $workerNamespace "role" (printf "%s-%s-%s" $.Release.Name $workerNamespace .name) "probe" (include "agent.rbacProbe" (.rules | default list))) -}}
+{{- if .rules -}}
+{{- fail (printf "worker.serviceAccounts entry %s: scope=labeled only applies to the nullplatform/scopes rules. Leave its rules empty" .name) -}}
+{{- end -}}
+{{- $found = append $found (dict "agent" false "name" .name "namespace" $workerNamespace "role" (printf "%s-%s-%s" $.Release.Name $workerNamespace .name)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -589,10 +590,6 @@ What the scope scripts need to create that RoleBinding.
   value: {{ $labeled.role | quote }}
 - name: NP_RBAC_SUBJECT
   value: {{ printf "%s:%s" $labeled.namespace $labeled.name | quote }}
-{{- if $labeled.probe }}
-- name: NP_RBAC_PROBE
-  value: {{ $labeled.probe | quote }}
-{{- end }}
 {{- end }}
 {{- end -}}
 
@@ -631,11 +628,11 @@ roleRef:
 
 {{- define "agent.rbacObjects" -}}
 {{- $root := .root -}}
-{{- if and .namespaceRoles (ne .scope "labeled") -}}
-{{- fail (printf "namespaceRoles is set on %s with scope=%s: it only applies with scope=labeled" .serviceAccount .scope) -}}
+{{- if and .gatewayNamespaces (ne .scope "labeled") -}}
+{{- fail (printf "gatewayNamespaces is set on %s with scope=%s: it only applies with scope=labeled" .serviceAccount .scope) -}}
 {{- end -}}
 {{- if and .additionalNamespaces (eq .scope "labeled") -}}
-{{- fail (printf "additionalNamespaces is set on %s with scope=labeled: it only applies with scope=namespace. Label those namespaces nullplatform=true, or use namespaceRoles for read-only access" .serviceAccount) -}}
+{{- fail (printf "additionalNamespaces is set on %s with scope=labeled: it only applies with scope=namespace. Label those namespaces nullplatform=true, or use gatewayNamespaces to read gateways" .serviceAccount) -}}
 {{- end -}}
 {{- $scopesPreset := and (empty .rules) .defaultToScopes -}}
 {{- $rules := .rules -}}
@@ -693,27 +690,22 @@ rules:
     verbs: ["list"]
 ---
 {{ include "agent.clusterRoleBinding" (dict "root" $root "name" (printf "%s-namespaces" .clusterBindingName) "clusterRole" (printf "%s-namespaces" .clusterRoleName) "serviceAccount" .serviceAccount "namespace" .namespace) }}
-{{- range $i, $grant := .namespaceRoles | default list }}
-{{- if not $grant.namespaces }}
-{{- fail (printf "%s: namespaceRoles[%d].namespaces cannot be empty" $.serviceAccount $i) }}
-{{- end }}
-{{- $grantRules := $grant.rules | default (include "agent.gatewayReadRules" $root | fromYamlArray) }}
-{{- range $grant.namespaces }}
+{{- range .gatewayNamespaces | default list }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ printf "%s-%d" $.clusterRoleName $i }}
+  name: {{ $.clusterRoleName }}-gateways
   namespace: {{ . }}
   labels:
     {{- include "agent.labels" $root | nindent 4 }}
 rules:
-  {{- toYaml $grantRules | nindent 2 }}
+  {{- include "agent.gatewayReadRules" $root | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ printf "%s-%d" $.clusterRoleName $i }}
+  name: {{ $.clusterRoleName }}-gateways
   namespace: {{ . }}
   labels:
     {{- include "agent.labels" $root | nindent 4 }}
@@ -724,8 +716,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ printf "%s-%d" $.clusterRoleName $i }}
-{{- end }}
+  name: {{ $.clusterRoleName }}-gateways
 {{- end }}
 {{- else -}}
 {{- $namespaces := uniq (prepend (.additionalNamespaces | default list) .namespace) -}}
@@ -794,13 +785,11 @@ CEL: whether the expression .var is one of .names or starts with one of .prefixe
 {{- end -}}
 
 {{/*
-Namespaces the namespaceRoles of the agent and its workers grant reads in.
+Namespaces without the label where a labeled ServiceAccount reads gateways.
 */}}
-{{- define "agent.namespaceRoleNamespaces" -}}
-{{- $found := list -}}
-{{- $grants := .Values.serviceAccount.namespaceRoles | default list -}}
-{{- range .Values.worker.serviceAccounts | default list -}}{{- $grants = concat $grants (.namespaceRoles | default list) -}}{{- end -}}
-{{- range $grants -}}{{- $found = concat $found (.namespaces | default list) -}}{{- end -}}
+{{- define "agent.gatewayNamespaces" -}}
+{{- $found := .Values.serviceAccount.gatewayNamespaces | default list -}}
+{{- range .Values.worker.serviceAccounts | default list -}}{{- $found = concat $found (.gatewayNamespaces | default list) -}}{{- end -}}
 {{- $found | uniq | toJson -}}
 {{- end -}}
 
@@ -820,23 +809,4 @@ Namespaces the namespaceRoles of the agent and its workers grant reads in.
 {{- end -}}
 {{- if not $found -}}{{- $found = list "nullplatform" -}}{{- end -}}
 {{- $found | uniq | toJson -}}
-{{- end -}}
-
-{{/*
-"<verb> <resource>[.<group>]" the scopes check to tell whether the RoleBinding
-works in a namespace, from custom rules: the first one the ServiceAccount does
-not also have cluster-wide. Empty for the nullplatform/scopes rules, whose
-check is the scripts' default.
-*/}}
-{{- define "agent.rbacProbe" -}}
-{{- $probe := "" -}}
-{{- range . -}}
-{{- $resource := first (.resources | default list) | default "" -}}
-{{- $verb := first (.verbs | default list) | default "" -}}
-{{- if and (not $probe) $resource $verb (not (has $resource (list "namespaces" "ingressclasses" "rolebindings"))) (not (contains "/" $resource)) -}}
-{{- $group := first (.apiGroups | default list) | default "" -}}
-{{- $probe = printf "%s %s%s" $verb $resource (ternary (printf ".%s" $group) "" (ne $group "")) -}}
-{{- end -}}
-{{- end -}}
-{{- $probe -}}
 {{- end -}}

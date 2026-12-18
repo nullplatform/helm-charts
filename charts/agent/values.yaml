@@ -77,16 +77,10 @@ serviceAccount:
   scope: ""
   # -- Extra namespaces the agent's rules also apply to when `scope` is `namespace`.
   additionalNamespaces: []
-  # -- Roles in namespaces without the label when `scope` is `labeled`, e.g. the
-  # gateway namespaces. Empty `rules` grants `get` on gateways, services and
-  # ingresses. The namespaces must exist.
-  namespaceRoles: []
-    # - namespaces: [gateways]
-    #   rules: []
-    # - namespaces: [kube-system] # diagnose reads the ALB controller
-    #   rules:
-    #     - { apiGroups: [""], resources: ["pods"], verbs: ["list", "get"] }
-    #     - { apiGroups: [""], resources: ["pods/log"], verbs: ["get"] }
+  # -- Namespaces without the label where a `labeled` ServiceAccount reads the
+  # gateways (`get` on gateways, services and ingresses), e.g. [gateways]. They
+  # must exist, and no RoleBinding is created in them.
+  gatewayNamespaces: []
   role:
     # -- Rules of the agent's own Role/ClusterRole. Empty uses the rules the
     # nullplatform/scopes scripts need when `executesScopes` is true, and none
@@ -124,25 +118,11 @@ networkPolicy:
 admissionPolicy:
   create: false
   # -- Namespaces that cannot be created, besides `default`, `kube-*`,
-  # `toolsNamespace`, the agent's namespace and the worker namespaces, which
-  # are always reserved. With `scope: labeled`, `gateways`, `openshift-*` and
-  # the `namespaceRoles` namespaces are reserved too, and no RoleBinding is
-  # created in any of them. List here namespaces of components installed later
-  # (created by them, not by the agent).
+  # `nullplatform-tools`, the agent's namespace and the worker namespaces, which
+  # are always reserved. With `scope: labeled`, no RoleBinding is created and
+  # nothing is written in them, nor in the `gatewayNamespaces`. List here
+  # namespaces of components installed later (created by them, not by the agent).
   reservedNamespaces: []
-  # -- The base chart's namespace (`namespaces.nullplatformTools` there). It is
-  # reserved, and when the agent does not run in it, no identity the policy
-  # matches can write in it, labeled or not, except through `allowedWrites`.
-  # The same applies to `kube-*`.
-  toolsNamespace: nullplatform-tools
-  # -- With `scope: labeled`, the only label keys a namespace created by the
-  # agent or its workers may carry, besides `nullplatform` and
-  # `kubernetes.io/metadata.name`. Namespaces created by nullplatform/scopes
-  # carry only those two.
-  namespaceLabels: []
-  # -- With `scope: labeled`, the only annotation keys such a namespace may
-  # carry, besides `kubectl.kubernetes.io/last-applied-configuration`.
-  namespaceAnnotations: []
   # -- Writes allowed in namespaces without the label, e.g. the gateway
   # namespace for services that manage Istio policies there. A write passes
   # only when the namespace, API group and resource are listed and the object
@@ -472,8 +452,9 @@ worker:
   # patch can still override it). `scope: cluster` (default) binds `rules` with
   # a ClusterRole; `scope: namespace` binds them in the worker namespace and in
   # `additionalNamespaces`; `scope: labeled` only in namespaces labeled
-  # `nullplatform=true`, plus `namespaceRoles` (see `serviceAccount.scope`).
-  # Empty `rules` uses the nullplatform/scopes rules. `packages` are package
+  # `nullplatform=true`, plus `gatewayNamespaces` (see `serviceAccount.scope`).
+  # Empty `rules` uses the nullplatform/scopes rules, the only ones `labeled`
+  # accepts. `packages` are package
   # slugs: `np-containers` for the global package, `containers` for a copy the
   # organization registered itself. A worker whose slug is not listed runs with
   # the namespace's `default` ServiceAccount.

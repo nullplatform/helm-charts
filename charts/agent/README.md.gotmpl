@@ -38,11 +38,10 @@ ServiceAccount of each worker namespace. For them:
 
 - create, update, delete and exec are allowed only in namespaces labeled `nullplatform=true`;
 - a namespace can be created only with that label and a name that is not reserved (`default`,
-  `kube-*`, `admissionPolicy.toolsNamespace` (`nullplatform-tools`), the agent and worker
-  namespaces, and `admissionPolicy.reservedNamespaces`);
-- when the agent does not run in `admissionPolicy.toolsNamespace`, nothing is written there, labeled
-  or not, except through `allowedWrites`. Set it if the base chart's `namespaces.nullplatformTools`
-  is renamed;
+  `kube-*`, `nullplatform-tools`, the agent and worker namespaces, and
+  `admissionPolicy.reservedNamespaces`);
+- when the agent does not run in `nullplatform-tools`, nothing is written there, labeled or not,
+  except through `allowedWrites`;
 - namespaces cannot be modified or deleted, and cluster-scoped objects cannot be written.
 
 The policy only covers writes: what the agent and its workers can read is set by RBAC alone.
@@ -111,8 +110,7 @@ worker:
     - name: np-worker-containers
       packages: [np-containers, np-scheduled-task]
       scope: labeled
-      namespaceRoles:
-        - namespaces: [gateways]
+      gatewayNamespaces: [gateways]
 ```
 
 Workers need `worker.allowedRegistries` or `worker.pins`: without them the agent starts none.
@@ -136,29 +134,25 @@ With `labeled`, the policy also:
 
 - leaves every other ServiceAccount it matches (the agent's, other workers') without RBAC writes:
   only the labeled one creates RoleBindings, and `allowedWrites` never covers RBAC;
-- reserves `gateways`, `openshift-*` and the `namespaceRoles` namespaces too: no namespace is
-  created and no RoleBinding is created there. Add to `admissionPolicy.reservedNamespaces` the
-  namespaces of components installed later, which they create themselves;
-- accepts on a namespace it creates only the labels `nullplatform` and
-  `kubernetes.io/metadata.name`, and the annotation
-  `kubectl.kubernetes.io/last-applied-configuration`, plus the keys in
-  `admissionPolicy.namespaceLabels` and `admissionPolicy.namespaceAnnotations`.
+- reserves the `gatewayNamespaces` too: no namespace and no RoleBinding is created there;
+- allows no write in `admissionPolicy.reservedNamespaces`, labeled or not, except through
+  `allowedWrites`. List there the namespaces of components installed later, and the base chart's
+  namespace if it is not `nullplatform-tools`;
+- accepts on a namespace it creates only the label `nullplatform`.
 
 Cluster-wide, the ServiceAccount keeps `get`, `list` and `create` on namespaces, `list` on ingress
-classes, `create` on RoleBindings and `bind` on its own ClusterRole. `namespaceRoles` adds what it needs in namespaces without the
-label. An entry without `rules` grants `get` on gateways, services and ingresses, which the k8s scope
-reads in the gateway namespace.
+classes, `create` on RoleBindings and `bind` on its own ClusterRole. `gatewayNamespaces` adds `get`
+on gateways, services and ingresses in namespaces without the label, which the k8s scope reads in
+the gateway namespace. `labeled` applies to the nullplatform/scopes rules only: a ServiceAccount
+with its own `rules` cannot use it.
 
 Helm does not own the RoleBindings the ServiceAccount creates. Removing the label from a namespace
 does not remove its RoleBinding: the ServiceAccount keeps its permissions there until the RoleBinding
 is deleted. They grant nothing once the release is uninstalled, because its ClusterRole is gone, but
-installing the release again with the same names makes them effective again. To delete them, use the name of that ClusterRole:
-`<release>-<worker namespace>-<ServiceAccount>` for a worker, `<ServiceAccount>-role` for the agent.
+installing the release again with the same names makes them effective again. They carry a label:
 
 ```bash
-kubectl get rolebindings -A --field-selector metadata.name=<name> \
-  -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' |
-  xargs -I{} kubectl delete rolebinding <name> -n {}
+kubectl delete rolebinding -A -l nullplatform.com/namespace-access=true
 ```
 
 ## Configuration
