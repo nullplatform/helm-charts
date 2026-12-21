@@ -21,343 +21,61 @@ metadata:
     # the Gateways, HPAs and PDBs inside it along. This keeps it alive.
     helm.sh/resource-policy: keep
 {{- end }}
+{{- $gwValues := .Values.gateway }}
+{{- if and .Values.gateways.enabled $gwValues.internal.enabled }}
 ---
-{{- if and .Values.gateways.enabled .Values.gateway.internal.enabled }}
-apiVersion: gateway.networking.k8s.io/v1beta1
-kind: Gateway
-metadata:
-  name: {{ .Values.gateway.internal.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-  annotations:
-    {{- if .Values.gateway.useClusterIP }}
-    networking.istio.io/service-type: ClusterIP
-    external-dns.alpha.kubernetes.io/target: {{ .Values.gateway.internal.aws.dns_name }}
-    {{- else }}
-    {{- if eq .Values.global.provider "eks" }}
-    {{- if eq .Values.gateway.internal.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/aws-load-balancer-name:  {{ .Values.gateway.internal.aws.name }}
-    service.beta.kubernetes.io/aws-load-balancer-scheme: "internal"
-    {{- else }}
-    service.beta.kubernetes.io/aws-load-balancer-name: {{ .Values.gateway.internal.aws.name }}
-    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
-    {{- end }}
-    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
-    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
-    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
-    service.beta.kubernetes.io/aws-load-balancer-backend-protocol: "tcp"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-port: "15021"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-path: "/healthz/ready"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: "http"
-    {{- if .Values.gateway.internal.aws.securityGroups }}
-    service.beta.kubernetes.io/aws-load-balancer-security-groups: {{ .Values.gateway.internal.aws.securityGroups | quote }}
-    service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "false"
-    {{- end }}
-    {{- else if eq .Values.global.provider "aks" }}
-    {{- if eq .Values.gateway.internal.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/azure-load-balancer-internal: 'true'
-    {{- with .Values.gateway.internal.azure_load_balancer_subnet }}
-    service.beta.kubernetes.io/azure-load-balancer-internal-subnet: {{ . | quote }}
-    {{- end }}
-    {{- else }}
-    service.beta.kubernetes.io/azure-load-balancer-internal: 'false'
-    {{- end }}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- if .Values.gateway.internal.azure.networkSecurityGroup }}
-    service.beta.kubernetes.io/azure-load-balancer-security-groups: {{ .Values.gateway.internal.azure.networkSecurityGroup | quote }}
-    {{- end }}
-    {{- else if eq .Values.global.provider "gke" }}
-    {{- if eq .Values.gateway.internal.loadBalancerType "internal" }}
-    networking.gke.io/load-balancer-type: "Internal"
-    {{- else }}
-    networking.gke.io/load-balancer-type: "External"
-    {{- end }}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- if .Values.gateway.internal.gcp.firewallRule }}
-    # GCP firewall rule is managed externally via Terraform
-    # Firewall rule name: {{ .Values.gateway.internal.gcp.firewallRule }}
-    {{- end }}
-    {{- else if eq .Values.global.provider "oke" }}
-    {{- if eq .Values.gateway.internal.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/oci-load-balancer-internal: "true"
-    {{- else }}
-    service.beta.kubernetes.io/oci-load-balancer-internal: "false"
-    {{- end }}
-    oci.oraclecloud.com/load-balancer-type: {{ .Values.gateway.internal.oci.loadBalancerType | default "lb" | quote }}
-    service.beta.kubernetes.io/oci-load-balancer-shape: {{ .Values.gateway.internal.oci.shape | default "flexible" | quote }}
-    {{- if eq (.Values.gateway.internal.oci.shape | default "flexible") "flexible" }}
-    service.beta.kubernetes.io/oci-load-balancer-shape-flex-min: {{ .Values.gateway.internal.oci.shapeFlexMin | default "10" | quote }}
-    service.beta.kubernetes.io/oci-load-balancer-shape-flex-max: {{ .Values.gateway.internal.oci.shapeFlexMax | default "100" | quote }}
-    {{- end }}
-    {{- if .Values.gateway.internal.oci.subnet }}
-    service.beta.kubernetes.io/oci-load-balancer-subnet1: {{ .Values.gateway.internal.oci.subnet | quote }}
-    {{- end }}
-    service.beta.kubernetes.io/oci-load-balancer-security-list-management-mode: {{ .Values.gateway.internal.oci.securityListManagementMode | default "None" | quote }}
-    {{- if .Values.gateway.internal.oci.networkSecurityGroupIds }}
-    oci.oraclecloud.com/oci-network-security-groups: {{ .Values.gateway.internal.oci.networkSecurityGroupIds | quote }}
-    {{- end }}
-    service.beta.kubernetes.io/oci-load-balancer-backend-protocol: "TCP"
-    {{- else }}
-    {{- /* Default annotations for other providers */}}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- end }}
-    {{- end }}
-spec:
-  gatewayClassName: istio
-  {{- with .Values.gateway.internal.addresses }}
-  addresses:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-  listeners:
-  {{- if .Values.gateway.http.enabled }}
-    - name: http
-      port: 80
-      protocol: HTTP
-      allowedRoutes:
-        namespaces:
-          {{- /* Without TLS there is no https listener, so app routes must bind here. */}}
-          from: {{ ternary "Same" "All" .Values.tls.required }}
-  {{- end }}
-  {{- if .Values.tls.required }}
-    - name: https
-      port: 443
-      protocol: HTTPS
-    {{- if $secretPrivateName }}
-      tls:
-        certificateRefs:
-          - group: ''
-            kind: Secret
-            name: {{ $secretPrivateName }}
-    {{- end }}
-      allowedRoutes:
-        namespaces:
-          from: All
-  {{- end }}
-{{- if and .Values.gateway.http.enabled .Values.tls.required }}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: {{ .Values.gateway.internal.name }}-http-redirect
-  namespace: {{ .Values.namespaces.gateway }}
-spec:
-  parentRefs:
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: {{ .Values.gateway.internal.name }}
-      sectionName: http
-  rules:
-    - filters:
-        - type: RequestRedirect
-          requestRedirect:
-            scheme: https
-            statusCode: 301
+{{ include "nullplatform-base.gateway" (dict
+    "root" $
+    "name" $gwValues.internal.name
+    "gateway" $gwValues.internal
+    "secret" $secretPrivateName
+    "awsName" $gwValues.internal.aws.name
+    "azureSubnet" $gwValues.internal.azure_load_balancer_subnet) }}
 {{- end }}
-
+{{- if and .Values.gateways.enabled $gwValues.public.enabled }}
 ---
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: {{ .Values.gateway.internal.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-spec:
-  # Match the generated Deployment by reference
-  # Note: Do not use `kind: Gateway`.
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: {{ .Values.gateway.internal.name }}-istio
-  minReplicas: {{ .Values.gateway.internal.autoscaling.minReplicas }}
-  maxReplicas: {{ .Values.gateway.internal.autoscaling.maxReplicas }}
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 50
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: {{ .Values.gateway.internal.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-
-spec:
-  maxUnavailable: 50%
-  selector:
-    # Match the generated Deployment by label.
-    # Istio dropped `istio.io/gateway-name` in 1.24 for the Gateway API standard
-    # key below. With the old key this selector matches zero pods, so the PDB
-    # silently protects nothing.
-    matchLabels:
-      gateway.networking.k8s.io/gateway-name: {{ .Values.gateway.internal.name }}
----
+{{- /* A public gateway on an internal LB reuses the internal gateway's NLB name on EKS. Kept as is for compatibility. */}}
+{{ include "nullplatform-base.gateway" (dict
+    "root" $
+    "name" $gwValues.public.name
+    "gateway" $gwValues.public
+    "secret" $secretName
+    "awsName" (ternary $gwValues.internal.aws.name $gwValues.public.aws.name (eq $gwValues.public.loadBalancerType "internal"))
+    "azureSubnet" $gwValues.public.azure.subnet) }}
 {{- end }}
-{{- if and .Values.gateways.enabled .Values.gateway.public.enabled }}
-apiVersion: gateway.networking.k8s.io/v1beta1
-kind: Gateway
-metadata:
-  name: {{ .Values.gateway.public.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-  annotations:
-    {{- if .Values.gateway.useClusterIP }}
-    networking.istio.io/service-type: ClusterIP
-    external-dns.alpha.kubernetes.io/target: {{ .Values.gateway.public.aws.dns_name }}
-    {{- else }}
-    {{- if eq .Values.global.provider "eks" }}
-    {{- if eq .Values.gateway.public.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/aws-load-balancer-name: {{ .Values.gateway.internal.aws.name }}
-    service.beta.kubernetes.io/aws-load-balancer-scheme: "internal"
-    {{- else }}
-    service.beta.kubernetes.io/aws-load-balancer-name: {{ .Values.gateway.public.aws.name }}
-    service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
-    {{- end }}
-    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
-    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: "ip"
-    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
-    service.beta.kubernetes.io/aws-load-balancer-backend-protocol: "tcp"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-port: "15021"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-path: "/healthz/ready"
-    service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: "http"
-    {{- if .Values.gateway.public.aws.securityGroups }}
-    service.beta.kubernetes.io/aws-load-balancer-security-groups: {{ .Values.gateway.public.aws.securityGroups | quote }}
-    service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "false"
-    {{- end }}
-    {{- else if eq .Values.global.provider "aks" }}
-    {{- if eq .Values.gateway.public.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/azure-load-balancer-internal: 'true'
-    {{- if .Values.gateway.public.azure.subnet }}
-    service.beta.kubernetes.io/azure-load-balancer-internal-subnet: {{ .Values.gateway.public.azure.subnet }}
-    {{- end }}
-    {{- else }}
-    service.beta.kubernetes.io/azure-load-balancer-internal: 'false'
-    {{- end }}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- if .Values.gateway.public.azure.networkSecurityGroup }}
-    service.beta.kubernetes.io/azure-load-balancer-security-groups: {{ .Values.gateway.public.azure.networkSecurityGroup | quote }}
-    {{- end }}
-    {{- else if eq .Values.global.provider "gke" }}
-    {{- if eq .Values.gateway.public.loadBalancerType "internal" }}
-    networking.gke.io/load-balancer-type: "Internal"
-    {{- else }}
-    networking.gke.io/load-balancer-type: "External"
-    {{- end }}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- if .Values.gateway.public.gcp.firewallRule }}
-    # GCP firewall rule is managed externally via Terraform
-    # Firewall rule name: {{ .Values.gateway.public.gcp.firewallRule }}
-    {{- end }}
-    {{- else if eq .Values.global.provider "oke" }}
-    {{- if eq .Values.gateway.public.loadBalancerType "internal" }}
-    service.beta.kubernetes.io/oci-load-balancer-internal: "true"
-    {{- else }}
-    service.beta.kubernetes.io/oci-load-balancer-internal: "false"
-    {{- end }}
-    oci.oraclecloud.com/load-balancer-type: {{ .Values.gateway.public.oci.loadBalancerType | default "lb" | quote }}
-    service.beta.kubernetes.io/oci-load-balancer-shape: {{ .Values.gateway.public.oci.shape | default "flexible" | quote }}
-    {{- if eq (.Values.gateway.public.oci.shape | default "flexible") "flexible" }}
-    service.beta.kubernetes.io/oci-load-balancer-shape-flex-min: {{ .Values.gateway.public.oci.shapeFlexMin | default "10" | quote }}
-    service.beta.kubernetes.io/oci-load-balancer-shape-flex-max: {{ .Values.gateway.public.oci.shapeFlexMax | default "100" | quote }}
-    {{- end }}
-    {{- if .Values.gateway.public.oci.subnet }}
-    service.beta.kubernetes.io/oci-load-balancer-subnet1: {{ .Values.gateway.public.oci.subnet | quote }}
-    {{- end }}
-    service.beta.kubernetes.io/oci-load-balancer-security-list-management-mode: {{ .Values.gateway.public.oci.securityListManagementMode | default "None" | quote }}
-    {{- if .Values.gateway.public.oci.networkSecurityGroupIds }}
-    oci.oraclecloud.com/oci-network-security-groups: {{ .Values.gateway.public.oci.networkSecurityGroupIds | quote }}
-    {{- end }}
-    service.beta.kubernetes.io/oci-load-balancer-backend-protocol: "TCP"
-    {{- else }}
-    {{- /* Default annotations for other providers */}}
-    service.beta.kubernetes.io/port_443_health-probe_protocol: "tcp"
-    {{- end }}
-    {{- end }}
-spec:
-  gatewayClassName: istio
-  {{- with .Values.gateway.public.addresses }}
-  addresses:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
-  listeners:
-  {{- if .Values.gateway.http.enabled }}
-    - name: http
-      port: 80
-      protocol: HTTP
-      allowedRoutes:
-        namespaces:
-          {{- /* Without TLS there is no https listener, so app routes must bind here. */}}
-          from: {{ ternary "Same" "All" .Values.tls.required }}
-  {{- end }}
-  {{- if .Values.tls.required }}
-    - name: https
-      port: 443
-      protocol: HTTPS
-    {{- if $secretName }}
-      tls:
-        certificateRefs:
-          - group: ''
-            kind: Secret
-            name: {{ $secretName }}
-    {{- end }}
-      allowedRoutes:
-        namespaces:
-          from: All
-  {{- end }}
-{{- if and .Values.gateway.http.enabled .Values.tls.required }}
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: {{ .Values.gateway.public.name }}-http-redirect
-  namespace: {{ .Values.namespaces.gateway }}
-spec:
-  parentRefs:
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: {{ .Values.gateway.public.name }}
-      sectionName: http
-  rules:
-    - filters:
-        - type: RequestRedirect
-          requestRedirect:
-            scheme: https
-            statusCode: 301
+{{- if .Values.gateways.enabled }}
+{{- $names := list }}
+{{- if $gwValues.internal.enabled }}{{ $names = append $names $gwValues.internal.name }}{{ end }}
+{{- if $gwValues.public.enabled }}{{ $names = append $names $gwValues.public.name }}{{ end }}
+{{- range $i, $extra := $gwValues.additional | default list }}
+{{- $name := required (printf "gateway.additional[%d].name is required" $i) $extra.name }}
+{{- if has $name $names }}
+{{- fail (printf "gateway.additional[%d].name %q is already used by another gateway" $i $name) }}
 {{- end }}
+{{- $names = append $names $name }}
+{{- if ne (toString $extra.enabled) "false" }}
+{{- $defaults := dict
+    "loadBalancerType" "internal"
+    "addresses" list
+    "autoscaling" (dict "minReplicas" 2 "maxReplicas" 10)
+    "aws" (dict "name" $name "dns_name" "" "securityGroups" "")
+    "azure" (dict "subnet" "" "networkSecurityGroup" "")
+    "gcp" (dict "firewallRule" "")
+    "oci" (dict) }}
+{{- $gw := mergeOverwrite $defaults (deepCopy $extra) }}
+{{- if not (has $gw.loadBalancerType (list "internal" "external")) }}
+{{- fail (printf "gateway.additional[%d].loadBalancerType must be \"internal\" or \"external\", got %q" $i $gw.loadBalancerType) }}
+{{- end }}
+{{- $defaultSecret := ternary $secretPrivateName $secretName (eq $gw.loadBalancerType "internal") }}
 ---
-apiVersion: autoscaling/v2
-kind: HorizontalPodAutoscaler
-metadata:
-  name: {{ .Values.gateway.public.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-spec:
-  # Match the generated Deployment by reference
-  # Note: Do not use `kind: Gateway`.
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: {{ .Values.gateway.public.name }}-istio
-  minReplicas: {{ .Values.gateway.public.autoscaling.minReplicas }}
-  maxReplicas: {{ .Values.gateway.public.autoscaling.maxReplicas }}
-  metrics:
-    - type: Resource
-      resource:
-        name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 50
----
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: {{ .Values.gateway.public.name }}
-  namespace: {{ .Values.namespaces.gateway }}
-
-spec:
-  maxUnavailable: 50%
-  selector:
-    # Match the generated Deployment by label
-    matchLabels:
-      gateway.networking.k8s.io/gateway-name: {{ .Values.gateway.public.name }}
----
+{{ include "nullplatform-base.gateway" (dict
+    "root" $
+    "name" $name
+    "gateway" $gw
+    "secret" ($gw.tlsSecretName | default $defaultSecret)
+    "awsName" $gw.aws.name
+    "azureSubnet" $gw.azure.subnet) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
