@@ -67,9 +67,20 @@ serviceAccount:
   # picks `namespace` when the agent only orchestrates workers (workers enabled
   # and `role.executesScopes` false), `cluster` otherwise. The deprecated
   # `clusterWide: true|false` is still honored when `scope` is empty.
+  # `labeled` grants them only in namespaces labeled `nullplatform=true`: the
+  # ServiceAccount creates its own RoleBinding in each one, the first time a
+  # scope runs there. It needs `admissionPolicy.create`, and only one
+  # ServiceAccount, this one or a `worker.serviceAccounts` entry, can have it.
+  # WARNING: label first every namespace nullplatform did not create where scopes
+  # run, and the deploy lock's (K8S_NAMESPACE): kubectl label namespace <ns> nullplatform=true.
+  # The release notes list the ones found without the label.
   scope: ""
   # -- Extra namespaces the agent's rules also apply to when `scope` is `namespace`.
   additionalNamespaces: []
+  # -- Namespaces without the label where a `labeled` ServiceAccount reads the
+  # gateways (`get` on gateways, services and ingresses), e.g. [gateways]. They
+  # must exist, and no RoleBinding is created in them.
+  gatewayNamespaces: []
   role:
     # -- Rules of the agent's own Role/ClusterRole. Empty uses the rules the
     # nullplatform/scopes scripts need when `executesScopes` is true, and none
@@ -106,8 +117,11 @@ networkPolicy:
 # Always Deny, with failurePolicy Fail. Needs Kubernetes 1.30+.
 admissionPolicy:
   create: false
-  # -- Namespaces that cannot be created, besides `default`, `kube-*`, the
-  # agent's namespace and the worker namespaces, which are always reserved.
+  # -- Namespaces that cannot be created, besides `default`, `kube-*`,
+  # `nullplatform-tools`, the agent's namespace and the worker namespaces, which
+  # are always reserved. With `scope: labeled`, no RoleBinding is created and
+  # nothing is written in them, nor in the `gatewayNamespaces`. List here
+  # namespaces of components installed later (created by them, not by the agent).
   reservedNamespaces: []
   # -- Writes allowed in namespaces without the label, e.g. the gateway
   # namespace for services that manage Istio policies there. A write passes
@@ -437,10 +451,16 @@ worker:
   # the workers of `packages` with it (a patch placed before `patches`, so a
   # patch can still override it). `scope: cluster` (default) binds `rules` with
   # a ClusterRole; `scope: namespace` binds them in the worker namespace and in
-  # `additionalNamespaces`. Empty `rules` uses the nullplatform/scopes rules.
+  # `additionalNamespaces`; `scope: labeled` only in namespaces labeled
+  # `nullplatform=true`, plus `gatewayNamespaces` (see `serviceAccount.scope`).
+  # Empty `rules` uses the nullplatform/scopes rules, the only ones `labeled`
+  # accepts. `packages` are package
+  # slugs: `np-containers` for the global package, `containers` for a copy the
+  # organization registered itself. A worker whose slug is not listed runs with
+  # the namespace's `default` ServiceAccount.
   serviceAccounts: []
     # - name: np-worker-containers
-    #   packages: [containers, scheduled-task]
+    #   packages: [np-containers, np-scheduled-task, containers, scheduled-task]
     #   annotations: { eks.amazonaws.com/role-arn: "arn:aws:iam::123:role/np-worker-containers" }
     #   podLabels: {}
     #   scope: namespace

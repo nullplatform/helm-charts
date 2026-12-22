@@ -346,8 +346,8 @@ topologySpreadConstraints:
 {{- end -}}
 
 {{- define "agent.validateScope" -}}
-{{- if not (has .scope (list "namespace" "cluster")) -}}
-{{- fail (printf "%s: %q is not valid; use namespace or cluster" .field .scope) -}}
+{{- if not (has .scope (list "namespace" "cluster" "labeled")) -}}
+{{- fail (printf "%s: %q is not valid; use namespace, labeled or cluster" .field .scope) -}}
 {{- end -}}
 {{- end -}}
 
@@ -429,8 +429,21 @@ topologySpreadConstraints:
 
 {{- define "agent.workerServiceAccountPatches" -}}
 {{- $patches := list -}}
+{{- $labeled := include "agent.labeledIdentity" . | fromJson -}}
+{{- if and $labeled $labeled.agent (include "agent.workersEnabled" .) -}}
+{{- /* Workers may run with the agent's ServiceAccount: they need the names too */ -}}
+{{- $container := dict "name" "worker" "env" (include "agent.labeledEnv" . | fromYamlArray) -}}
+{{- $patches = append $patches (dict "target" dict "merge" (dict "spec" (dict "containers" (list $container)))) -}}
+{{- end -}}
 {{- range .Values.worker.serviceAccounts | default list -}}
-{{- $merge := dict "spec" (dict "serviceAccountName" .name) -}}
+{{- $spec := dict "serviceAccountName" .name -}}
+{{- if eq (.scope | default "cluster") "labeled" -}}
+{{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (include "agent.labeledEnv" $ | fromYamlArray))) -}}
+{{- else if and $labeled $labeled.agent -}}
+{{- /* Undo the patch above: this worker runs with its own ServiceAccount */ -}}
+{{- $_ := set $spec "containers" (list (dict "name" "worker" "env" (list (dict "name" "NP_RBAC_CLUSTER_ROLE" "value" "") (dict "name" "NP_RBAC_SUBJECT" "value" "")))) -}}
+{{- end -}}
+{{- $merge := dict "spec" $spec -}}
 {{- with .podLabels -}}
 {{- $_ := set $merge "metadata" (dict "labels" .) -}}
 {{- end -}}
@@ -513,6 +526,89 @@ topologySpreadConstraints:
   verbs: ["list"]
 {{- end -}}
 
+{{/*
+The one ServiceAccount with scope "labeled", as JSON: it creates its own
+RoleBinding in each namespace labeled nullplatform=true. Empty when none has it.
+*/}}
+{{- define "agent.labeledIdentity" -}}
+{{- $found := list -}}
+{{- $agentScope := include "agent.rbacScope" . -}}
+{{- if eq $agentScope "labeled" -}}
+{{- if not .Values.serviceAccount.create -}}
+{{- fail "serviceAccount.scope=labeled needs serviceAccount.create=true: the chart creates the roles together with the ServiceAccount" -}}
+{{- end -}}
+{{- if not (include "agent.executesScopes" .) -}}
+{{- fail "serviceAccount.scope=labeled only applies to the nullplatform/scopes rules, and the agent does not have them (serviceAccount.role.executesScopes is false). Set scope=labeled on the worker.serviceAccounts entry that runs scopes" -}}
+{{- end -}}
+{{- $name := include "agent.serviceAccountName" . -}}
+{{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name)) -}}
+{{- end -}}
+{{- if include "agent.workersEnabled" . -}}
+{{- $workerNamespace := include "agent.workerNamespace" . -}}
+{{- range .Values.worker.serviceAccounts | default list -}}
+{{- if eq (.scope | default "cluster") "labeled" -}}
+{{- if .rules -}}
+{{- fail (printf "worker.serviceAccounts entry %s: scope=labeled only applies to the nullplatform/scopes rules. Leave its rules empty" .name) -}}
+{{- end -}}
+{{- $found = append $found (dict "agent" false "name" .name "namespace" $workerNamespace "role" (printf "%s-%s-%s" $.Release.Name $workerNamespace .name)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $found) 1 -}}
+{{- $names := list -}}
+{{- range $found -}}{{- $names = append $names .name -}}{{- end -}}
+{{- fail (printf "scope=labeled is set on %s: only one ServiceAccount may create RoleBindings. Run the packages that create namespaces with a single ServiceAccount" (join ", " $names)) -}}
+{{- end -}}
+{{- if $found -}}
+{{- $identity := first $found -}}
+{{- if not .Values.admissionPolicy.create -}}
+{{- fail (printf "scope=labeled on %s needs admissionPolicy.create=true: RBAC cannot limit where a ServiceAccount creates RoleBindings, the admission policy does" $identity.name) -}}
+{{- end -}}
+{{- if and (not $identity.agent) (include "agent.executesScopes" .) (eq $agentScope "cluster") -}}
+{{- fail (printf "scope=labeled on %s has no effect while the agent's ServiceAccount keeps the same rules in the whole cluster: set serviceAccount.role.executesScopes=false, or serviceAccount.scope=namespace" $identity.name) -}}
+{{- end -}}
+{{- if and $identity.agent (include "agent.workersEnabled" .) -}}
+{{- range .Values.worker.serviceAccounts | default list -}}
+{{- if and (empty .rules) (ne (.scope | default "cluster") "labeled") -}}
+{{- fail (printf "serviceAccount.scope=labeled has no effect while worker.serviceAccounts entry %s keeps the scopes rules (empty rules) with scope=%s: drop the entry so its packages run with the agent's ServiceAccount, or set scope=labeled on it instead of on serviceAccount" .name (.scope | default "cluster")) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $identity -}}
+{{- else -}}
+{}
+{{- end -}}
+{{- end -}}
+
+{{/*
+What the scope scripts need to create that RoleBinding.
+*/}}
+{{- define "agent.labeledEnv" -}}
+{{- $labeled := include "agent.labeledIdentity" . | fromJson -}}
+{{- if $labeled }}
+- name: NP_RBAC_CLUSTER_ROLE
+  value: {{ $labeled.role | quote }}
+- name: NP_RBAC_SUBJECT
+  value: {{ printf "%s:%s" $labeled.namespace $labeled.name | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Read-only rules of a labeled ServiceAccount in namespaces it does not manage:
+gateways and their load balancers.
+*/}}
+{{- define "agent.gatewayReadRules" -}}
+- apiGroups: ["gateway.networking.k8s.io"]
+  resources: ["gateways"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["get"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get"]
+{{- end -}}
+
 {{- define "agent.clusterRoleBinding" -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -532,6 +628,12 @@ roleRef:
 
 {{- define "agent.rbacObjects" -}}
 {{- $root := .root -}}
+{{- if and .gatewayNamespaces (ne .scope "labeled") -}}
+{{- fail (printf "gatewayNamespaces is set on %s with scope=%s: it only applies with scope=labeled" .serviceAccount .scope) -}}
+{{- end -}}
+{{- if and .additionalNamespaces (eq .scope "labeled") -}}
+{{- fail (printf "additionalNamespaces is set on %s with scope=labeled: it only applies with scope=namespace. Label those namespaces nullplatform=true, or use gatewayNamespaces to read gateways" .serviceAccount) -}}
+{{- end -}}
 {{- $scopesPreset := and (empty .rules) .defaultToScopes -}}
 {{- $rules := .rules -}}
 {{- if $scopesPreset -}}
@@ -553,6 +655,69 @@ rules:
   {{- toYaml $rules | nindent 2 }}
 ---
 {{ include "agent.clusterRoleBinding" (dict "root" $root "name" .clusterBindingName "clusterRole" .clusterRoleName "serviceAccount" .serviceAccount "namespace" .namespace) }}
+{{- else if eq .scope "labeled" }}
+---
+# Not bound here: the ServiceAccount binds it to itself, with a RoleBinding, in
+# each namespace labeled nullplatform=true.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .clusterRoleName }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  {{- toYaml $rules | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .clusterRoleName }}-namespaces
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  {{- include "agent.scopesClusterRules" $root | nindent 2 }}
+  # The admission policy limits where, and to what, these two apply.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: [{{ .clusterRoleName | quote }}]
+    verbs: ["bind"]
+  # The scope scripts look a scope up in each labeled namespace.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["list"]
+---
+{{ include "agent.clusterRoleBinding" (dict "root" $root "name" (printf "%s-namespaces" .clusterBindingName) "clusterRole" (printf "%s-namespaces" .clusterRoleName) "serviceAccount" .serviceAccount "namespace" .namespace) }}
+{{- range .gatewayNamespaces | default list }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.clusterRoleName }}-gateways
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+rules:
+  {{- include "agent.gatewayReadRules" $root | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.clusterRoleName }}-gateways
+  namespace: {{ . }}
+  labels:
+    {{- include "agent.labels" $root | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.serviceAccount }}
+    namespace: {{ $.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.clusterRoleName }}-gateways
+{{- end }}
 {{- else -}}
 {{- $namespaces := uniq (prepend (.additionalNamespaces | default list) .namespace) -}}
 {{- range $namespaces }}
@@ -602,4 +767,46 @@ rules:
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{/*
+Namespaces where the scopes keep the deploy lock: NP_DEPLOY_LOCK_NAMESPACE, else
+K8S_NAMESPACE, from the agent's configuration and from the worker patches; the
+scopes' default when none is set.
+*/}}
+{{/*
+CEL: whether the expression .var is one of .names or starts with one of .prefixes.
+*/}}
+{{- define "agent.reservedCheck" -}}
+{{- $var := .var -}}
+{{- $terms := list (printf "%s in %s" $var (toJson .names)) -}}
+{{- range .prefixes -}}{{- $terms = append $terms (printf "%s.startsWith(%s)" $var (toJson .)) -}}{{- end -}}
+({{ join " || " $terms }})
+{{- end -}}
+
+{{/*
+Namespaces without the label where a labeled ServiceAccount reads gateways.
+*/}}
+{{- define "agent.gatewayNamespaces" -}}
+{{- $found := .Values.serviceAccount.gatewayNamespaces | default list -}}
+{{- range .Values.worker.serviceAccounts | default list -}}{{- $found = concat $found (.gatewayNamespaces | default list) -}}{{- end -}}
+{{- $found | uniq | toJson -}}
+{{- end -}}
+
+{{- define "agent.lockNamespaces" -}}
+{{- $found := list -}}
+{{- $sources := list (.Values.configuration.values | default dict) -}}
+{{- range .Values.worker.patches | default list -}}
+{{- range ((.merge | default dict).spec | default dict).containers | default list -}}
+{{- $env := dict -}}
+{{- range .env | default list -}}{{- if .value -}}{{- $_ := set $env .name .value -}}{{- end -}}{{- end -}}
+{{- $sources = append $sources $env -}}
+{{- end -}}
+{{- end -}}
+{{- range $sources -}}
+{{- $ns := index . "NP_DEPLOY_LOCK_NAMESPACE" | default (index . "K8S_NAMESPACE") -}}
+{{- if $ns -}}{{- $found = append $found (toString $ns) -}}{{- end -}}
+{{- end -}}
+{{- if not $found -}}{{- $found = list "nullplatform" -}}{{- end -}}
+{{- $found | uniq | toJson -}}
 {{- end -}}

@@ -5,6 +5,9 @@ metadata:
   name: {{ .Values.namespaces.nullplatformTools }}
   labels:
     name: {{ .Values.namespaces.nullplatformTools }}
+    # Marks the namespace as managed by nullplatform, as nullplatform/base does in
+    # tofu: the agent's admission policy only lets it write where this is set
+    nullplatform: "true"
   annotations:
     openshift.io/cluster-monitoring: "true"
     # See the note on the gateway namespace: the lookup guard makes this
@@ -20,6 +23,9 @@ metadata:
   name: {{ .Values.namespaces.nullplatformApplications }}
   labels:
     name: {{ .Values.namespaces.nullplatformApplications }}
+    # Marks the namespace as managed by nullplatform, as nullplatform/base does in
+    # tofu: the agent's admission policy only lets it write where this is set
+    nullplatform: "true"
   annotations:
     # Same guard, same hazard: this one holds every running application.
     helm.sh/resource-policy: keep
