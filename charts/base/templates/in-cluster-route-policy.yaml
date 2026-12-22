@@ -1,9 +1,5 @@
 {{- $inCluster := .Values.gateway.inCluster | default dict }}
-{{- if and .Values.gateways.enabled $inCluster.enabled $inCluster.routeOwnership }}
-{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
-{{- fail "gateway.inCluster.routeOwnership needs ValidatingAdmissionPolicy (Kubernetes >= 1.30); set it to false to skip" }}
-{{- end }}
-{{- $domain := $inCluster.clusterDomain | default "cluster.local" }}
+{{- if and .Values.gateways.enabled .Values.gateway.internal.enabled $inCluster.routeOwnership (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -23,22 +19,21 @@ spec:
       expression: "oldObject != null && has(oldObject.spec.hostnames) ? oldObject.spec.hostnames : []"
     - name: own
       expression: >-
-        '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.' + object.metadata.namespace + '(\\.svc\\.{{ $domain | replace "." "\\\\." }})?$'
+        '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.' + object.metadata.namespace + '\\.svc\\.cluster\\.local$'
     - name: inCluster
       expression: >-
         has(object.spec.parentRefs) && object.spec.parentRefs.exists(p,
-        (has(p.sectionName) && p.sectionName.startsWith('in-cluster-')) ||
-        (p.name == '{{ $inCluster.dedicated.name }}' && has(p.namespace) && p.namespace == '{{ .Values.namespaces.gateway }}'))
+        has(p.sectionName) && p.sectionName.startsWith('in-cluster-'))
   validations:
     - expression: >-
-        variables.hosts.all(h, h in variables.oldHosts || !h.endsWith('.svc.{{ $domain }}') || h.matches(variables.own))
+        variables.hosts.all(h, h in variables.oldHosts || !h.endsWith('.svc.cluster.local') || h.matches(variables.own))
       messageExpression: >-
-        'hostnames under .svc.{{ $domain }} must be <service>.' + object.metadata.namespace + '.svc.{{ $domain }}'
+        'hostnames under .svc.cluster.local must be <service>.' + object.metadata.namespace + '.svc.cluster.local'
       reason: Forbidden
     - expression: >-
         !variables.inCluster || (size(variables.hosts) > 0 && variables.hosts.all(h, h in variables.oldHosts || h.matches(variables.own)))
       messageExpression: >-
-        'routes on in-cluster listeners need hostnames <service>.' + object.metadata.namespace + ' or <service>.' + object.metadata.namespace + '.svc.{{ $domain }}'
+        'routes on in-cluster listeners need hostnames <service>.' + object.metadata.namespace + '.svc.cluster.local'
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
