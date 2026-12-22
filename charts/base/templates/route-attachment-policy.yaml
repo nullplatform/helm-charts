@@ -10,6 +10,7 @@
 {{- $gateways := $ra.extraGateways | default list }}
 {{- if .Values.gateway.public.enabled }}{{ $gateways = append $gateways .Values.gateway.public.name }}{{ end }}
 {{- if .Values.gateway.internal.enabled }}{{ $gateways = append $gateways .Values.gateway.internal.name }}{{ end }}
+{{- range .Values.gateway.additional | default list }}{{ if ne (toString .enabled) "false" }}{{ $gateways = append $gateways .name }}{{ end }}{{ end }}
 {{- $namespaces := append ($ra.allowedNamespaces | default list) .Values.namespaces.gateway }}
 {{- if and .Values.gateways.enabled $hasVAP (ne $enforcement "Disabled") $gateways }}
 apiVersion: admissionregistration.k8s.io/v1
