@@ -159,6 +159,11 @@ gateway:
       - system:serviceaccount:nullplatform-tools:nullplatform-agent
     allowedNamespaces: []
     extraGateways: []
+  # Service-to-service HTTP listeners in-cluster-<port> on gateway.internal, for *.svc.cluster.local
+  inCluster:
+    ports:
+      - 8080
+    routeOwnership: true
 # Logging configurations
 logging:
   enabled: true

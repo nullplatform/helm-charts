@@ -10,6 +10,7 @@ Parameters (dict):
   secret     - TLS secret for the https listener ("" leaves certificateRefs out)
   awsName    - AWS NLB name (EKS)
   azureSubnet - subnet of the internal Azure LB (AKS, loadBalancerType "internal")
+  inClusterPorts - ports of the in-cluster-<port> listeners (only gateway.internal)
 
 The caller resolves secret, awsName and azureSubnet because internal and public read
 them from different values.
@@ -115,6 +116,9 @@ spec:
       allowedRoutes:
         namespaces:
           from: All
+  {{- end }}
+  {{- with .inClusterPorts }}
+    {{- include "inClusterListeners" . | trim | nindent 4 }}
   {{- end }}
 {{- if and $root.Values.gateway.http.enabled $root.Values.tls.required }}
 ---
