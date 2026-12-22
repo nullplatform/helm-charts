@@ -22,6 +22,34 @@ helm install nullplatform-base nullplatform/{{ .ChartDocumentationInfo.ChartMeta
 
 {{ template "chart.requirementsSection" . }}
 
+## Additional gateways
+
+Besides `gateway.internal` and `gateway.public`, the chart can create any number of extra Istio gateways from
+`gateway.additional`. Each entry gets the same four resources as the built-in ones: a `Gateway` of class `istio`,
+the 80→443 redirect `HTTPRoute` (when `gateway.http.enabled` and `tls.required`), an HPA and a PDB.
+
+```yaml
+gateway:
+  additional:
+    - name: gateway-edge          # required, unique across all gateways
+      loadBalancerType: internal  # "internal" (default) or "external"
+      azure:
+        subnet: aks_lb            # internal LB subnet on AKS
+        networkSecurityGroup: ""
+      addresses:
+        - type: IPAddress
+          value: 10.0.0.20
+```
+
+- Only `name` is required. `enabled` defaults to `true`, `autoscaling` to 2–10 replicas and `aws.name` to `name`.
+- The https listener uses `tls.secretPrivateName` for internal gateways and `tls.secretName` for external ones.
+  Set `tlsSecretName` on the entry to use another secret.
+- `aws`, `gcp` and `oci` take the same keys as `gateway.internal`; on AKS the subnet goes in `azure.subnet`.
+- Scopes attach their routes to these gateways through `additional_private_gateways` /
+  `additional_public_gateways` in the container orchestration provider (`tofu-modules` ≥ v9.22.0, `scopes` ≥ 1.19.0).
+
+With `gateway.additional` empty (the default) the rendered manifests are the same as before.
+
 ## Configuration
 
 {{ template "chart.valuesSection" . }}

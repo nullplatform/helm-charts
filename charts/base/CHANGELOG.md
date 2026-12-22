@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.46.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-base-2.45.1...nullplatform-base-2.46.0) (2026-12-21)
+
+
+### Features
+
+* **base:** support additional gateways ([1abcb55](https://github.com/nullplatform/helm-charts/commit/1abcb550bf083be55518d33f81d94c50cf72da7f))
+
 ## [2.45.1](https://github.com/nullplatform/helm-charts/compare/nullplatform-base-2.45.0...nullplatform-base-2.45.1) (2026-11-24)
 
 

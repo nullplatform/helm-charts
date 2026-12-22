@@ -134,6 +134,24 @@ gateway:
       minReplicas: 2
       maxReplicas: 10
     loadBalancerType: "external"  # Load balancer type (options: "internal", "external")
+  # -- Extra gateways besides internal and public. Each one gets the same Gateway, 80->443 redirect HTTPRoute,
+  # HPA and PDB as the two above. Pair them with additional_private_gateways / additional_public_gateways in
+  # container orchestration so scopes attach their routes to them.
+  # Only `name` is required. Defaults: enabled true, loadBalancerType "internal", autoscaling 2-10,
+  # aws.name = name, and the TLS secret is tls.secretPrivateName for "internal" or tls.secretName for "external"
+  # (override with tlsSecretName). aws, azure, gcp and oci take the same keys as internal/public; on AKS the
+  # internal LB subnet goes in azure.subnet.
+  # Example:
+  #   additional:
+  #     - name: gateway-edge
+  #       loadBalancerType: internal
+  #       azure:
+  #         subnet: aks_lb
+  #         networkSecurityGroup: ""
+  #       addresses:
+  #         - type: IPAddress
+  #           value: 10.0.0.20
+  additional: []
   # Routes on the platform gateways from other users/namespaces: Warn (default, does not block), Deny or Disabled; needs Kubernetes >= 1.30
   routeAttachment:
     enforcement: Warn
