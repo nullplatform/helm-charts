@@ -1,6 +1,6 @@
 # nullplatform-base
 
-![Version: 2.45.1](https://img.shields.io/badge/Version-2.45.1-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
+![Version: 2.46.0](https://img.shields.io/badge/Version-2.46.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
 
 A Helm chart for deploying the nullplatform base dependencies applications using Kubernetes
 
@@ -30,6 +30,34 @@ helm install nullplatform-base nullplatform/nullplatform-base
 |------------|------|---------|
 | https://kubernetes-sigs.github.io/metrics-server | metrics-server | ^3.12.0 |
 
+## Additional gateways
+
+Besides `gateway.internal` and `gateway.public`, the chart can create any number of extra Istio gateways from
+`gateway.additional`. Each entry gets the same four resources as the built-in ones: a `Gateway` of class `istio`,
+the 80→443 redirect `HTTPRoute` (when `gateway.http.enabled` and `tls.required`), an HPA and a PDB.
+
+```yaml
+gateway:
+  additional:
+    - name: gateway-edge          # required, unique across all gateways
+      loadBalancerType: internal  # "internal" (default) or "external"
+      azure:
+        subnet: aks_lb            # internal LB subnet on AKS
+        networkSecurityGroup: ""
+      addresses:
+        - type: IPAddress
+          value: 10.0.0.20
+```
+
+- Only `name` is required. `enabled` defaults to `true`, `autoscaling` to 2–10 replicas and `aws.name` to `name`.
+- The https listener uses `tls.secretPrivateName` for internal gateways and `tls.secretName` for external ones.
+  Set `tlsSecretName` on the entry to use another secret.
+- `aws`, `gcp` and `oci` take the same keys as `gateway.internal`; on AKS the subnet goes in `azure.subnet`.
+- Scopes attach their routes to these gateways through `additional_private_gateways` /
+  `additional_public_gateways` in the container orchestration provider (`tofu-modules` ≥ v9.22.0, `scopes` ≥ 1.19.0).
+
+With `gateway.additional` empty (the default) the rendered manifests are the same as before.
+
 ## Configuration
 
 ## Values
@@ -48,6 +76,7 @@ helm install nullplatform-base nullplatform/nullplatform-base
 | customConf.configMapName | string | `""` |  |
 | customConf.enabled | bool | `false` |  |
 | envoy.filters.preserveExternalRequestId.enabled | bool | `false` |  |
+| gateway.additional | list | `[]` | Extra gateways besides internal and public. Each one gets the same Gateway, 80->443 redirect HTTPRoute, HPA and PDB as the two above. Pair them with additional_private_gateways / additional_public_gateways in container orchestration so scopes attach their routes to them. Only `name` is required. Defaults: enabled true, loadBalancerType "internal", autoscaling 2-10, aws.name = name, and the TLS secret is tls.secretPrivateName for "internal" or tls.secretName for "external" (override with tlsSecretName). aws, azure, gcp and oci take the same keys as internal/public; on AKS the internal LB subnet goes in azure.subnet. Example:   additional:     - name: gateway-edge       loadBalancerType: internal       azure:         subnet: aks_lb         networkSecurityGroup: ""       addresses:         - type: IPAddress           value: 10.0.0.20 |
 | gateway.http.enabled | bool | `false` |  |
 | gateway.internal.addresses | object | `{}` |  |
 | gateway.internal.autoscaling.maxReplicas | int | `10` |  |

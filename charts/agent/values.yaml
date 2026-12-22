@@ -62,17 +62,23 @@ serviceAccount:
   automount: true
   annotations: {}
   name: nullplatform-agent
-  # Set to true for cluster-wide access (ClusterRole), false for namespace-scoped access (Role)
-  clusterWide: true
+  # -- Where the agent's `role.rules` apply: `namespace` (a Role in `namespace`
+  # and in each of `additionalNamespaces`) or `cluster` (a ClusterRole). Empty
+  # picks `namespace` when the agent only orchestrates workers (workers enabled
+  # and `role.executesScopes` false), `cluster` otherwise. The deprecated
+  # `clusterWide: true|false` is still honored when `scope` is empty.
+  scope: ""
+  # -- Extra namespaces the agent's rules also apply to when `scope` is `namespace`.
+  additionalNamespaces: []
   role:
-    rules:
-      - apiGroups:
-          - '*'
-          - ""
-        resources:
-          - '*'
-        verbs:
-          - '*'
+    # -- Rules of the agent's own Role/ClusterRole. Empty uses the rules the
+    # nullplatform/scopes scripts need when `executesScopes` is true, and none
+    # otherwise. Managing workers is granted separately, in each worker namespace.
+    rules: []
+    # -- Whether the agent runs scopes itself (the command-executor flow fed by
+    # AGENT_REPO). Null detects it: true when `configuration.values.AGENT_REPO`
+    # is set, or when `configuration.create` is false and the chart cannot tell.
+    executesScopes: null
 
 # -- Pod annotations. The defaults keep node autoscalers from evicting the agent
 # to consolidate or scale down its node: an eviction kills the actions running
@@ -83,6 +89,45 @@ serviceAccount:
 # for Cluster Autoscaler (EKS managed node groups, AKS, GKE). With Karpenter the
 # agent's node is then never consolidated or expired; give the NodePool a
 # `terminationGracePeriod` if its nodes must still rotate.
+# -- NetworkPolicy that denies all inbound traffic to the agent pod. The agent
+# opens every connection itself; kubelet probes from its node are not affected.
+networkPolicy:
+  create: true
+
+# -- ValidatingAdmissionPolicy that confines the writes of the agent and its
+# workers to namespaces labeled `nullplatform=true`, whatever their RBAC scope.
+# It matches the agent's ServiceAccount, every `worker.serviceAccounts` entry
+# and `default` in each worker namespace. They may create, update, delete and
+# exec only in labeled namespaces, create a namespace only with that label and
+# a name that is not reserved, and never modify or delete a namespace. The
+# worker namespaces and the deploy lock namespace (`K8S_NAMESPACE`) need the
+# label too, or the agent cannot create its workers or take the lock. Off by
+# default: label those namespaces first, then turn it on.
+# Always Deny, with failurePolicy Fail. Needs Kubernetes 1.30+.
+admissionPolicy:
+  create: false
+  # -- Namespaces that cannot be created, besides `default`, `kube-*`, the
+  # agent's namespace and the worker namespaces, which are always reserved.
+  reservedNamespaces: []
+  # -- Writes allowed in namespaces without the label, e.g. the gateway
+  # namespace for services that manage Istio policies there. A write passes
+  # only when the namespace, API group and resource are listed and the object
+  # carries `nullplatform.com/managed-by` with one of the `managedBy` values:
+  # on the new object for create, on the existing one for delete, and on both
+  # for update, so objects managed by others cannot be changed or relabeled.
+  # It applies to the resource itself, not to its subresources.
+  # `serviceAccounts` limits the entry to the agent's ServiceAccount or
+  # `worker.serviceAccounts` names (empty: every identity the policy matches).
+  # Every field but `serviceAccounts` is required and `*` is not accepted.
+  # Admission policies only deny: another policy or webhook in the cluster that
+  # denies these writes needs its own exception.
+  allowedWrites: []
+    # - namespaces: [gateways]
+    #   apiGroups: [security.istio.io]
+    #   resources: [authorizationpolicies, requestauthentications]
+    #   managedBy: [http-route-access-control, http-route-access-control-baseline]
+    #   serviceAccounts: []
+
 podAnnotations:
   name: nullplatform-agent
   karpenter.sh/do-not-disrupt: "true"
@@ -278,18 +323,18 @@ worker:
   backend: kubernetes
   # security between the agent and its workers (rendered as NP_WORKER_SECURITY):
   #   plaintext – no TLS, no auth (default). Fine when the network path is
-  #               already isolated (a private cluster, a mesh, or the opt-in
+  #               already isolated (a private cluster, a mesh, or the
   #               NetworkPolicy below).
   #   mtls      – agent mints a per-process CA, hands each worker a cert, and dials
   #               with a client cert (only the agent can call the worker, encrypted).
   #               No external CA / cert-manager / service mesh. Opt in for it.
   # "insecure" is the previous name for plaintext; still accepted, but deprecated.
   security: plaintext
-  # Opt-in NetworkPolicy so ONLY the agent may reach worker pods (needs a CNI that
-  # enforces it — Calico/Cilium/EKS/GKE/AKS). Off by default; turn it on for
-  # network-level isolation (esp. with security: plaintext). k8s backend only.
+  # NetworkPolicy so ONLY the agent may reach worker pods (needs a CNI that
+  # enforces it — Calico/Cilium/EKS/GKE/AKS). On by default; a cluster that does
+  # not enforce NetworkPolicy ignores it. k8s backend only.
   networkPolicy:
-    create: false
+    create: true
   # namespace workers are created in (empty = the agent's namespace)
   namespace: ""
   # gRPC port every worker listens on (NP_GRPC_LISTEN)
@@ -385,7 +430,22 @@ worker:
     #   image: ghcr.io/org/heavy:1.2.0
     #   resources: { limits: { memory: "1Gi" } }
 
-  # RBAC letting the agent manage worker Deployments/Services/Pods/Secrets in
-  # `namespace`. Enable when you scope the agent's own RBAC down from cluster-wide.
+  # ── serviceAccounts — a ServiceAccount, RBAC and cloud identity per worker ──
+  # Workers are enabled when the backend is kubernetes and allowedRegistries or
+  # pins is set; the agent then gets a Role to manage them in every worker
+  # namespace. Each entry below creates a ServiceAccount in `namespace` and runs
+  # the workers of `packages` with it (a patch placed before `patches`, so a
+  # patch can still override it). `scope: cluster` (default) binds `rules` with
+  # a ClusterRole; `scope: namespace` binds them in the worker namespace and in
+  # `additionalNamespaces`. Empty `rules` uses the nullplatform/scopes rules.
+  serviceAccounts: []
+    # - name: np-worker-containers
+    #   packages: [containers, scheduled-task]
+    #   annotations: { eks.amazonaws.com/role-arn: "arn:aws:iam::123:role/np-worker-containers" }
+    #   podLabels: {}
+    #   scope: namespace
+    #   additionalNamespaces: [nullplatform]
+    #   rules: []
+  # -- Grant the agent the Role it needs to manage workers in every worker namespace.
   rbac:
-    create: false
+    create: true
