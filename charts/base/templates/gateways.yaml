@@ -8,6 +8,23 @@
 {{- $secretName = .Values.tls.secretName | default "" }}
 {{- $secretPrivateName = .Values.tls.secretPrivateName | default "" }}
 {{- end }}
+{{- $inCluster := .Values.gateway.inCluster | default dict }}
+{{- if .Values.gateway.internal.enabled }}
+{{- if not $inCluster.ports }}
+{{- fail "gateway.inCluster.ports must list at least one port" }}
+{{- end }}
+{{- $reservedPorts := list 443 15000 15001 15004 15006 15008 15009 15020 15021 15090 }}
+{{- $ports := list }}
+{{- range $inCluster.ports }}
+{{- if or (has (int .) $reservedPorts) (lt (int .) 1) (gt (int .) 65535) }}
+{{- fail (printf "gateway.inCluster.ports: %v is reserved or invalid (443 and %s are reserved)" . "15000,15001,15004,15006,15008,15009,15020,15021,15090") }}
+{{- end }}
+{{- $ports = append $ports (int .) }}
+{{- end }}
+{{- if ne (len $ports) (len (uniq $ports)) }}
+{{- fail "gateway.inCluster.ports has duplicates" }}
+{{- end }}
+{{- end }}
 {{- if not (lookup "v1" "Namespace" "" .Values.namespaces.gateway) }}
 apiVersion: v1
 kind: Namespace
@@ -30,7 +47,8 @@ metadata:
     "gateway" $gwValues.internal
     "secret" $secretPrivateName
     "awsName" $gwValues.internal.aws.name
-    "azureSubnet" $gwValues.internal.azure_load_balancer_subnet) }}
+    "azureSubnet" $gwValues.internal.azure_load_balancer_subnet
+    "inClusterPorts" $inCluster.ports) }}
 {{- end }}
 {{- if and .Values.gateways.enabled $gwValues.public.enabled }}
 ---
