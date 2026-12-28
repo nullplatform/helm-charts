@@ -1,6 +1,6 @@
 # nullplatform-base
 
-![Version: 2.46.0](https://img.shields.io/badge/Version-2.46.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
+![Version: 2.47.0](https://img.shields.io/badge/Version-2.47.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 2.32.1](https://img.shields.io/badge/AppVersion-2.32.1-informational?style=flat-square)
 
 A Helm chart for deploying the nullplatform base dependencies applications using Kubernetes
 
@@ -78,6 +78,8 @@ With `gateway.additional` empty (the default) the rendered manifests are the sam
 | envoy.filters.preserveExternalRequestId.enabled | bool | `false` |  |
 | gateway.additional | list | `[]` | Extra gateways besides internal and public. Each one gets the same Gateway, 80->443 redirect HTTPRoute, HPA and PDB as the two above. Pair them with additional_private_gateways / additional_public_gateways in container orchestration so scopes attach their routes to them. Only `name` is required. Defaults: enabled true, loadBalancerType "internal", autoscaling 2-10, aws.name = name, and the TLS secret is tls.secretPrivateName for "internal" or tls.secretName for "external" (override with tlsSecretName). aws, azure, gcp and oci take the same keys as internal/public; on AKS the internal LB subnet goes in azure.subnet. Example:   additional:     - name: gateway-edge       loadBalancerType: internal       azure:         subnet: aks_lb         networkSecurityGroup: ""       addresses:         - type: IPAddress           value: 10.0.0.20 |
 | gateway.http.enabled | bool | `false` |  |
+| gateway.inCluster.ports[0] | int | `8080` |  |
+| gateway.inCluster.routeOwnership | bool | `true` |  |
 | gateway.internal.addresses | object | `{}` |  |
 | gateway.internal.autoscaling.maxReplicas | int | `10` |  |
 | gateway.internal.autoscaling.minReplicas | int | `2` |  |
@@ -118,6 +120,10 @@ With `gateway.additional` empty (the default) the rendered manifests are the sam
 | gateway.public.oci.shapeFlexMax | string | `"100"` |  |
 | gateway.public.oci.shapeFlexMin | string | `"10"` |  |
 | gateway.public.oci.subnet | string | `""` |  |
+| gateway.routeAttachment.allowedNamespaces | list | `[]` |  |
+| gateway.routeAttachment.allowedUsers[0] | string | `"system:serviceaccount:nullplatform-tools:nullplatform-agent"` |  |
+| gateway.routeAttachment.enforcement | string | `"Warn"` |  |
+| gateway.routeAttachment.extraGateways | list | `[]` |  |
 | gateway.useClusterIP | bool | `true` |  |
 | gatewayAPI.crds.install | bool | `true` |  |
 | gatewayAPI.enabled | bool | `true` |  |
