@@ -1,0 +1,61 @@
+{{- $inCluster := .Values.gateway.inCluster | default dict }}
+{{- if and .Values.gateways.enabled .Values.gateway.internal.enabled $inCluster.routeOwnership }}
+{{- if not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- fail "gateway.inCluster.routeOwnership needs ValidatingAdmissionPolicy (Kubernetes >= 1.30); set it to false on older clusters" }}
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: in-cluster-route-ownership
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["gateway.networking.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["httproutes", "grpcroutes"]
+  variables:
+    - name: hosts
+      expression: "has(object.spec.hostnames) ? object.spec.hostnames : []"
+    - name: unchanged
+      expression: "oldObject != null && object.spec == oldObject.spec"
+    - name: own
+      expression: >-
+        '^[a-z0-9]([-a-z0-9]*[a-z0-9])?\\.' + object.metadata.namespace + '\\.svc\\.cluster\\.local$'
+    - name: privateRefs
+      expression: >-
+        has(object.spec.parentRefs) ? object.spec.parentRefs.filter(p,
+        (!has(p.group) || p.group == 'gateway.networking.k8s.io') && (!has(p.kind) || p.kind == 'Gateway') &&
+        p.name == '{{ .Values.gateway.internal.name }}' &&
+        (has(p.namespace) ? p.namespace : object.metadata.namespace) == '{{ .Values.namespaces.gateway }}') : []
+    - name: inCluster
+      expression: >-
+        variables.privateRefs.exists(p, has(p.sectionName) && p.sectionName.startsWith('in-cluster-'))
+  validations:
+    - expression: >-
+        size(variables.privateRefs) == 0 || variables.unchanged ||
+        variables.hosts.all(h, h.matches(variables.own) || !(h.endsWith('.svc.cluster.local') ||
+        (h.startsWith('*.') && '.svc.cluster.local'.endsWith(h.substring(1)))))
+      messageExpression: >-
+        'hostnames under .svc.cluster.local must be <service>.' + object.metadata.namespace + '.svc.cluster.local'
+      reason: Forbidden
+    - expression: >-
+        variables.unchanged || size(variables.hosts) > 0 || !variables.privateRefs.exists(p, !has(p.sectionName))
+      messageExpression: >-
+        'routes on {{ .Values.gateway.internal.name }} without sectionName need hostnames'
+      reason: Forbidden
+    - expression: >-
+        !variables.inCluster || variables.unchanged || (size(variables.hosts) > 0 && variables.hosts.all(h, h.matches(variables.own)))
+      messageExpression: >-
+        'routes on in-cluster listeners need hostnames <service>.' + object.metadata.namespace + '.svc.cluster.local'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: in-cluster-route-ownership
+spec:
+  policyName: in-cluster-route-ownership
+  validationActions: ["Deny"]
+{{- end }}
