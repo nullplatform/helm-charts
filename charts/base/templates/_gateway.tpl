@@ -11,6 +11,7 @@ Parameters (dict):
   awsName    - AWS NLB name (EKS)
   azureSubnet - subnet of the internal Azure LB (AKS, loadBalancerType "internal")
   inClusterPorts - ports of the in-cluster-<port> listeners (only gateway.internal)
+  inClusterMtls - whether those listeners require Istio mTLS
 
 The caller resolves secret, awsName and azureSubnet because internal and public read
 them from different values.
@@ -118,7 +119,7 @@ spec:
           from: All
   {{- end }}
   {{- with .inClusterPorts }}
-    {{- include "inClusterListeners" . | trim | nindent 4 }}
+    {{- include "inClusterListeners" (dict "ports" . "mtls" $.inClusterMtls) | trim | nindent 4 }}
   {{- end }}
 {{- if and $root.Values.gateway.http.enabled $root.Values.tls.required }}
 ---

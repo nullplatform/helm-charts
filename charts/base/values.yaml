@@ -164,6 +164,8 @@ gateway:
     ports:
       - 8080
     routeOwnership: true  # needs Kubernetes >= 1.30; set false on older clusters
+    # Require Istio mTLS from the app to the gateway. Apps without an Istio sidecar can no longer call these listeners
+    mtls: false
 # Logging configurations
 logging:
   enabled: true
