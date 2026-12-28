@@ -24,6 +24,10 @@
 {{- if ne (len $ports) (len (uniq $ports)) }}
 {{- fail "gateway.inCluster.ports has duplicates" }}
 {{- end }}
+{{- /* Istio drops the in-cluster-80 listener without reporting it in the Gateway status. */}}
+{{- if and $inCluster.mtls .Values.gateway.http.enabled (has 80 $ports) }}
+{{- fail "gateway.inCluster.mtls can't use port 80 while gateway.http.enabled is true: remove 80 from gateway.inCluster.ports" }}
+{{- end }}
 {{- end }}
 {{- if not (lookup "v1" "Namespace" "" .Values.namespaces.gateway) }}
 apiVersion: v1
@@ -48,7 +52,8 @@ metadata:
     "secret" $secretPrivateName
     "awsName" $gwValues.internal.aws.name
     "azureSubnet" $gwValues.internal.azure_load_balancer_subnet
-    "inClusterPorts" $inCluster.ports) }}
+    "inClusterPorts" $inCluster.ports
+    "inClusterMtls" ($inCluster.mtls | default false)) }}
 {{- end }}
 {{- if and .Values.gateways.enabled $gwValues.public.enabled }}
 ---

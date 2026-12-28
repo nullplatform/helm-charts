@@ -1,0 +1,19 @@
+{{- $inCluster := .Values.gateway.inCluster | default dict }}
+{{- if and .Values.gateways.enabled .Values.gateway.internal.enabled $inCluster.mtls }}
+{{- /* Istio resolves the scopes' ExternalName Services to this host, so a rule on their own names is ignored. */}}
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: in-cluster-mtls
+  namespace: {{ .Values.namespaces.gateway }}
+spec:
+  host: {{ .Values.gateway.internal.name }}-istio.{{ .Values.namespaces.gateway }}.svc.cluster.local
+  trafficPolicy:
+    portLevelSettings:
+    {{- range $inCluster.ports }}
+      - port:
+          number: {{ int . }}
+        tls:
+          mode: ISTIO_MUTUAL
+    {{- end }}
+{{- end }}
