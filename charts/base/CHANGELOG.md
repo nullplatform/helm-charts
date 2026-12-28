@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.47.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-base-2.46.0...nullplatform-base-2.47.0) (2026-12-28)
+
+
+### Features
+
+* **base:** in-cluster gateway listeners and route attachment policy ([3091569](https://github.com/nullplatform/helm-charts/commit/309156929473148be4b7fa9c6b2ec30700e1dc20))
+
 ## [2.46.0](https://github.com/nullplatform/helm-charts/compare/nullplatform-base-2.45.1...nullplatform-base-2.46.0) (2026-12-21)
 
 
