@@ -657,8 +657,7 @@ rules:
 {{ include "agent.clusterRoleBinding" (dict "root" $root "name" .clusterBindingName "clusterRole" .clusterRoleName "serviceAccount" .serviceAccount "namespace" .namespace) }}
 {{- else if eq .scope "labeled" }}
 ---
-# Not bound here: the ServiceAccount binds it to itself, with a RoleBinding, in
-# each namespace labeled nullplatform=true.
+# Bound by the ServiceAccount itself, in each namespace labeled nullplatform=true.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -684,10 +683,6 @@ rules:
     resources: ["clusterroles"]
     resourceNames: [{{ .clusterRoleName | quote }}]
     verbs: ["bind"]
-  # The scope scripts look a scope up in each labeled namespace.
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["list"]
 ---
 {{ include "agent.clusterRoleBinding" (dict "root" $root "name" (printf "%s-namespaces" .clusterBindingName) "clusterRole" (printf "%s-namespaces" .clusterRoleName) "serviceAccount" .serviceAccount "namespace" .namespace) }}
 {{- range .gatewayNamespaces | default list }}
@@ -770,11 +765,6 @@ rules:
 {{- end -}}
 
 {{/*
-Namespaces where the scopes keep the deploy lock: NP_DEPLOY_LOCK_NAMESPACE, else
-K8S_NAMESPACE, from the agent's configuration and from the worker patches; the
-scopes' default when none is set.
-*/}}
-{{/*
 CEL: whether the expression .var is one of .names or starts with one of .prefixes.
 */}}
 {{- define "agent.reservedCheck" -}}
@@ -793,6 +783,11 @@ Namespaces without the label where a labeled ServiceAccount reads gateways.
 {{- $found | uniq | toJson -}}
 {{- end -}}
 
+{{/*
+Namespaces where the scopes keep the deploy lock: NP_DEPLOY_LOCK_NAMESPACE, else
+K8S_NAMESPACE, from the agent's configuration and from the worker patches; the
+scopes' default when none is set.
+*/}}
 {{- define "agent.lockNamespaces" -}}
 {{- $found := list -}}
 {{- $sources := list (.Values.configuration.values | default dict) -}}

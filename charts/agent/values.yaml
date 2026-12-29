@@ -119,9 +119,10 @@ admissionPolicy:
   create: false
   # -- Namespaces that cannot be created, besides `default`, `kube-*`,
   # `nullplatform-tools`, the agent's namespace and the worker namespaces, which
-  # are always reserved. With `scope: labeled`, no RoleBinding is created and
-  # nothing is written in them, nor in the `gatewayNamespaces`. List here
-  # namespaces of components installed later (created by them, not by the agent).
+  # are always reserved. With `scope: labeled`, nothing is written in them and
+  # that ServiceAccount creates no RoleBinding there, nor in the
+  # `gatewayNamespaces`. List here namespaces of components installed later
+  # (created by them, not by the agent).
   reservedNamespaces: []
   # -- Writes allowed in namespaces without the label, e.g. the gateway
   # namespace for services that manage Istio policies there. A write passes

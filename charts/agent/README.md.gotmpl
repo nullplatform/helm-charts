@@ -124,23 +124,31 @@ It needs:
 - A single ServiceAccount with this scope. Packages that create namespaces must share it.
 - The label on every existing namespace with scopes, and on the deploy lock's (`K8S_NAMESPACE`,
   `nullplatform` by default), before switching: scopes in a namespace without it are no longer
-  found or deployed. Namespaces created by nullplatform already carry it. The release notes list the
+  deployed or read. Namespaces created by nullplatform already carry it. The release notes list the
   namespaces found without it. The deploy lock cannot be kept in a reserved namespace: the chart
   refuses it.
+- Existing scopes to keep their configured namespace. Scopes are no longer looked up across
+  namespaces: each one runs in the namespace it is configured with, so changing that setting does
+  not keep a scope where it was.
 
 Nothing changes until `scope: labeled` is set: the default stays `cluster`.
 
 With `labeled`, the policy also:
 
-- leaves every other ServiceAccount it matches (the agent's, other workers') without RBAC writes:
-  only the labeled one creates RoleBindings, and `allowedWrites` never covers RBAC;
-- reserves the `gatewayNamespaces` too: no namespace and no RoleBinding is created there;
+- reserves the `gatewayNamespaces` too: no namespace is created with their names;
 - allows no write in `admissionPolicy.reservedNamespaces`, labeled or not, except through
   `allowedWrites`. List there the namespaces of components installed later, and the base chart's
-  namespace if it is not `nullplatform-tools`;
+  namespace if it is not `nullplatform-tools`.
+
+And for the labeled ServiceAccount alone, it:
+
+- allows a single RBAC write, that RoleBinding, which `allowedWrites` never extends;
 - accepts on a namespace it creates only the label `nullplatform`.
 
-Cluster-wide, the ServiceAccount keeps `get`, `list` and `create` on namespaces, `list` on ingress
+The other ServiceAccounts the policy matches (the agent's, other workers') keep their own RBAC
+writes and namespace labels.
+
+Cluster-wide, the ServiceAccount keeps `get` and `create` on namespaces, `list` on ingress
 classes, `create` on RoleBindings and `bind` on its own ClusterRole. `gatewayNamespaces` adds `get`
 on gateways, services and ingresses in namespaces without the label, which the k8s scope reads in
 the gateway namespace. `labeled` applies to the nullplatform/scopes rules only: a ServiceAccount
