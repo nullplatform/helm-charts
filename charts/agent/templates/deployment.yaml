@@ -81,6 +81,9 @@ spec:
             {{- end }}
             {{- include "agent.shutdownEnv" . | nindent 12 }}
             {{- include "agent.workerEnv" . | nindent 12 }}
+            {{- if (include "agent.labeledIdentity" . | fromJson).agent }}
+            {{- include "agent.labeledEnv" . | nindent 12 }}
+            {{- end }}
             {{- include "agent.githubAppsEnv" . | nindent 12 }}
           envFrom:
             - secretRef:
