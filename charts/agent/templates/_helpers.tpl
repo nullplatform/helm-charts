@@ -540,6 +540,9 @@ RoleBinding in each namespace labeled nullplatform=true. Empty when none has it.
 {{- if not (include "agent.executesScopes" .) -}}
 {{- fail "serviceAccount.scope=labeled only applies to the nullplatform/scopes rules, and the agent does not have them (serviceAccount.role.executesScopes is false). Set scope=labeled on the worker.serviceAccounts entry that runs scopes" -}}
 {{- end -}}
+{{- if (.Values.serviceAccount.role | default dict).rules -}}
+{{- fail "serviceAccount.scope=labeled only applies to the nullplatform/scopes rules. Leave serviceAccount.role.rules empty" -}}
+{{- end -}}
 {{- $name := include "agent.serviceAccountName" . -}}
 {{- $found = append $found (dict "agent" true "name" $name "namespace" .Values.namespace "role" (printf "%s-role" $name)) -}}
 {{- end -}}
