@@ -21,6 +21,9 @@
 {{- end }}
 {{- $ports = append $ports (int .) }}
 {{- end }}
+{{- if and .Values.gateway.http.enabled (has 80 $ports) }}
+{{- fail "gateway.inCluster.ports: 80 is taken by the http listener (gateway.http.enabled)" }}
+{{- end }}
 {{- if ne (len $ports) (len (uniq $ports)) }}
 {{- fail "gateway.inCluster.ports has duplicates" }}
 {{- end }}

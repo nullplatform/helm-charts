@@ -8,7 +8,6 @@ export GATEWAY_PUBLIC_EXTERNAL_IP=$(kubectl get services --namespace {{ .Values.
 - name: in-cluster-{{ int . }}
   port: {{ int . }}
   protocol: HTTP
-  hostname: "*.svc.cluster.local"
   allowedRoutes:
     namespaces:
       from: All

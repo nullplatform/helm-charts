@@ -159,11 +159,13 @@ gateway:
       - system:serviceaccount:nullplatform-tools:nullplatform-agent
     allowedNamespaces: []
     extraGateways: []
-  # Service-to-service HTTP listeners in-cluster-<port> on gateway.internal, for *.svc.cluster.local
+  # Service-to-service HTTP listeners in-cluster-<port> on gateway.internal; any host, the routes choose
   inCluster:
     ports:
       - 8080
-    routeOwnership: true  # needs Kubernetes >= 1.30; set false on older clusters
+    # Routes reaching them (sectionName in-cluster-*, or none on gateway.internal) from users/namespaces
+    # outside routeAttachment.allowedUsers/allowedNamespaces: Deny (default), Warn or Disabled
+    routeAttachment: Deny
 # Logging configurations
 logging:
   enabled: true
